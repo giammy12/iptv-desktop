@@ -6,6 +6,7 @@ export interface VodGridItem {
   card: MediaCard
   percent?: number
   subtitle?: string
+  badge?: string
 }
 
 interface VodGridProps {
@@ -31,12 +32,13 @@ export function VodGrid({ items, onSelect, emptyIcon, emptyTitle, emptyText, act
   }
   return (
     <div className="vod-grid">
-      {items.map(({ card, percent, subtitle }) => (
+      {items.map(({ card, percent, subtitle, badge }) => (
         <VodCard
           key={`${card.mediaType}-${card.id}`}
           card={card}
           percent={percent}
           subtitle={subtitle}
+          badge={badge}
           onSelect={() => onSelect(card)}
         />
       ))}

@@ -17,6 +17,12 @@ function remainingLabel(position: number, duration: number): string | undefined 
   return label ? `${label} rimasti` : undefined
 }
 
+function watchedLabel(position: number): string {
+  const minutes = formatDuration(position)
+  if (minutes) return `${minutes} visti`
+  return `${Math.max(1, Math.round(position))} sec visti`
+}
+
 export function ContinueWatching({ progress, onResume, onBrowse }: ContinueWatchingProps) {
   const items = [...continueWatching(progress, 'movie'), ...continueWatching(progress, 'tv')]
     .sort((left, right) => right.entry.updatedAt.localeCompare(left.entry.updatedAt))
@@ -35,6 +41,7 @@ export function ContinueWatching({ progress, onResume, onBrowse }: ContinueWatch
           poster: entry.poster,
         },
         percent: progressPercent(entry),
+        badge: watchedLabel(entry.position),
         subtitle: remaining ? `${episodeLabel} · ${remaining}` : episodeLabel,
         onResume: () => onResume(entry.mediaType || 'movie', entry.tmdbId!, entry.season, entry.episode),
       }
