@@ -176,7 +176,13 @@ export interface SettingsInfo extends AppSettings {
 
 export interface DesktopApi {
   platform?: 'desktop' | 'android' | 'ios'
-  nativePlayerOpen?: (options: NativePlayerOptions) => Promise<{ ok: boolean; error?: string }>
+  nativePlayerOpen?: (options: NativePlayerOptions) => Promise<{
+    ok: boolean
+    error?: string
+    position?: number
+    duration?: number
+    ended?: boolean
+  }>
   onNativePlayerEvent?: (listener: (event: NativePlayerEvent) => void) => () => void
   loadData: () => Promise<DataResult>
   saveData: (data: AppData) => Promise<OkResult>

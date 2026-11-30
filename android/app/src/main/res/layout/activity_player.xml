@@ -11,8 +11,6 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:focusable="true"
-        app:controller_auto_show="true"
-        app:controller_show_timeout="4000"
         app:resize_mode="fit"
         app:show_buffering="always"
         app:surface_type="surface_view"

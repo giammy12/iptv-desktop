@@ -19,7 +19,9 @@ import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.ui.PlayerView;
 
 import com.getcapacitor.JSObject;
@@ -111,11 +113,15 @@ public class PlayerActivity extends AppCompatActivity {
 
         if (url != null && !url.isEmpty()) {
             MediaItem item = MediaItem.fromUri(url);
-            if (!isLive && startPosition > 0) {
-                player.setMediaItem(item, (long) (startPosition * 1000));
+            long startMs = (!isLive && startPosition > 0) ? (long) (startPosition * 1000) : 0;
+            String lower = url.toLowerCase();
+            MediaSource mediaSource;
+            if (lower.contains(".m3u8") || lower.contains("/playlist/")) {
+                mediaSource = new HlsMediaSource.Factory(httpFactory).createMediaSource(item);
             } else {
-                player.setMediaItem(item);
+                mediaSource = new DefaultMediaSourceFactory(httpFactory).createMediaSource(item);
             }
+            player.setMediaSource(mediaSource, startMs);
             player.setPlayWhenReady(true);
             player.prepare();
         }
@@ -141,6 +147,7 @@ public class PlayerActivity extends AppCompatActivity {
         JSObject result = new JSObject();
         long position = player != null ? Math.max(0, player.getCurrentPosition()) : 0;
         long duration = player != null ? player.getDuration() : 0;
+        result.put("ok", true);
         result.put("position", position / 1000.0);
         result.put("duration", (duration == C.TIME_UNSET || duration < 0) ? 0 : duration / 1000.0);
         result.put("ended", ended);

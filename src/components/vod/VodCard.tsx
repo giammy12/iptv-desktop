@@ -6,12 +6,14 @@ interface VodCardProps {
   card: MediaCard
   percent?: number
   subtitle?: string
+  rank?: number
   onSelect: () => void
 }
 
-export function VodCard({ card, percent = 0, subtitle, onSelect }: VodCardProps) {
+export function VodCard({ card, percent = 0, subtitle, rank, onSelect }: VodCardProps) {
   return (
     <button className="vod-card" onClick={onSelect} title={card.title}>
+      {rank && <span className="vod-card-rank">{rank}</span>}
       <span className="vod-card-poster">
         {card.poster
           ? <img src={card.poster} alt="" loading="lazy" referrerPolicy="no-referrer" />

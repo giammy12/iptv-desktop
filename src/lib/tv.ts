@@ -5,8 +5,9 @@ export function isTvMode(): boolean {
   return document.documentElement.classList.contains(TV_CLASS)
 }
 
-function isNativeControl(element: Element | null): boolean {
-  return Boolean(element?.closest('input, textarea, select, [contenteditable="true"]'))
+function activeModal(): HTMLElement | null {
+  const modals = document.querySelectorAll<HTMLElement>('.modal')
+  return modals.length > 0 ? modals[modals.length - 1] : null
 }
 
 function isVisible(element: HTMLElement): boolean {
@@ -18,15 +19,31 @@ function isVisible(element: HTMLElement): boolean {
 }
 
 function candidates(): HTMLElement[] {
-  const nodes = document.querySelectorAll<HTMLElement>(
+  const scope = activeModal() || document
+  const nodes = scope.querySelectorAll<HTMLElement>(
     'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
   )
   return Array.from(nodes).filter(isVisible)
 }
 
-function center(element: HTMLElement): { x: number; y: number; width: number; height: number } {
+function shouldHandleArrow(target: HTMLElement | null, key: string): boolean {
+  if (!target) return true
+  if (target.closest('[contenteditable="true"]')) return false
+  if (target.tagName === 'TEXTAREA') return false
+  if (target.tagName === 'SELECT') return false
+  if (target.tagName === 'INPUT') {
+    const type = (target as HTMLInputElement).type
+    if (type === 'range') return key === 'ArrowUp' || key === 'ArrowDown'
+    if (['text', 'email', 'password', 'search', 'url', 'tel', 'number'].includes(type)) {
+      return key === 'ArrowUp' || key === 'ArrowDown'
+    }
+  }
+  return true
+}
+
+function center(element: HTMLElement): { x: number; y: number } {
   const rect = element.getBoundingClientRect()
-  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height }
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
 }
 
 export function focusElement(element: HTMLElement): void {
@@ -34,11 +51,22 @@ export function focusElement(element: HTMLElement): void {
   element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
 }
 
-export function focusFirst(selector = 'button:not([disabled]), a[href], input, select'): void {
-  const scope = document.querySelector<HTMLElement>('.modal, .auth-card, .app-shell') || document.body
-  const list = Array.from(scope.querySelectorAll<HTMLElement>(selector)).filter(isVisible)
-  const preferred = list.find((element) => element.matches('.auth-submit, .vod-card, .playlist-item.is-active, .main-nav .is-active'))
-  const target = preferred || list[0]
+export function focusFirst(selector?: string): void {
+  const modal = activeModal()
+  const scope = modal || document.querySelector<HTMLElement>('.auth-card') || document.body
+  const query = selector || 'button:not([disabled]), a[href], input, select'
+  const list = Array.from(scope.querySelectorAll<HTMLElement>(query)).filter(isVisible)
+  if (list.length === 0) return
+  let target: HTMLElement | undefined
+  if (modal) {
+    target = list[0]
+  } else if (document.querySelector('.auth-card')) {
+    target = list.find((element) => element.matches('input[type="email"]')) || list[0]
+  } else {
+    target = list.find((element) => element.matches('.vod-card, .main-nav .is-active, .channel-row'))
+      || list.find((element) => element.matches('.main-nav button'))
+      || list[0]
+  }
   if (target) focusElement(target)
 }
 
@@ -82,11 +110,9 @@ export function installTvMode(): void {
 
   window.addEventListener('keydown', (event) => {
     if (!document.documentElement.classList.contains(TV_CLASS)) return
-    const target = event.target as HTMLElement | null
-    if (event.key === 'F5') return
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
-    if (isNativeControl(target)) return
-    if (target?.tagName === 'INPUT') return
+    const target = event.target as HTMLElement | null
+    if (!shouldHandleArrow(target, event.key)) return
 
     const current = (target && target !== document.body ? target : document.activeElement) as HTMLElement | null
     if (!current || current === document.body) {
@@ -94,16 +120,33 @@ export function installTvMode(): void {
       focusFirst()
       return
     }
-    const next = findNext(current, event.key === 'ArrowUp' ? 'up' : event.key === 'ArrowDown' ? 'down' : event.key === 'ArrowLeft' ? 'left' : 'right')
+    const direction = event.key === 'ArrowUp' ? 'up' : event.key === 'ArrowDown' ? 'down' : event.key === 'ArrowLeft' ? 'left' : 'right'
+    const next = findNext(current, direction)
     if (next) {
       event.preventDefault()
       focusElement(next)
+    } else if (activeModal()) {
+      // Trap del focus dentro al modale: non uscire mai sui controlli dietro.
+      event.preventDefault()
     }
   }, true)
 
   window.addEventListener('iptv:focus-first', () => {
     window.setTimeout(() => focusFirst(), 80)
   })
+
+  document.addEventListener('focusin', (event) => {
+    const element = event.target as HTMLElement | null
+    if (element && isTvMode()) element.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
+
+  const observer = new MutationObserver(() => {
+    const modal = activeModal()
+    if (modal && !modal.contains(document.activeElement)) {
+      window.setTimeout(() => focusFirst(), 60)
+    }
+  })
+  observer.observe(document.body, { childList: true, subtree: true })
 
   window.setTimeout(() => focusFirst(), 900)
 }

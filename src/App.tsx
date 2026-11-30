@@ -76,6 +76,8 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null)
   const progressRef = useRef<ProgressMap>({})
   const mediaFavoritesRef = useRef<MediaFavorite[]>([])
+  const zapRef = useRef('')
+  const zapTimerRef = useRef<number | null>(null)
 
   const notify = useCallback((message: string, type: Toast['type'] = 'success') => {
     setToast({ message, type })
@@ -284,6 +286,19 @@ export default function App() {
     const handleKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const editing = target?.closest('input, textarea, select, [contenteditable="true"]')
+      if (!isVodMode && document.documentElement.classList.contains('tv') && !editing && !modal && !guideOpen && /^[0-9]$/.test(event.key)) {
+        event.preventDefault()
+        zapRef.current = (zapRef.current + event.key).slice(-3)
+        const channelNumber = Number(zapRef.current)
+        notify(`Vai al canale ${channelNumber}`, 'info')
+        if (zapTimerRef.current) window.clearTimeout(zapTimerRef.current)
+        zapTimerRef.current = window.setTimeout(() => {
+          const channel = filteredChannels[channelNumber - 1]
+          if (channel) setSelectedChannelId(channel.id)
+          zapRef.current = ''
+        }, 1400)
+        return
+      }
       if (event.key === '/' && !editing && !modal && !guideOpen) {
         event.preventDefault()
         searchRef.current?.focus()
@@ -313,8 +328,11 @@ export default function App() {
       }
     }
     window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [guideOpen, isVodMode, modal, moveChannel])
+    return () => {
+      window.removeEventListener('keydown', handleKey)
+      if (zapTimerRef.current) window.clearTimeout(zapTimerRef.current)
+    }
+  }, [filteredChannels, guideOpen, isVodMode, modal, moveChannel, notify])
 
   useEffect(() => {
     const handleBack = (event: Event) => {
@@ -569,6 +587,10 @@ export default function App() {
               {query ? <button onClick={() => setQuery('')} aria-label="Cancella ricerca"><X size={15} /></button> : <kbd>/</kbd>}
             </div>
           )}
+          <div className="app-clock">
+            <strong>{new Date(now).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</strong>
+            <small>{new Date(now).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' })}</small>
+          </div>
           <div className="topbar-actions">
             {!isVodMode && (
               <>

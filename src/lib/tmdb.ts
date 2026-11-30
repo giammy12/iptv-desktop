@@ -14,6 +14,7 @@ export interface TmdbMedia {
   first_air_date?: string
   genre_ids?: number[]
   popularity?: number
+  original_language?: string
 }
 
 export interface TmdbGenre {

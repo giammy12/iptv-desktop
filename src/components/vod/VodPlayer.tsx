@@ -130,23 +130,45 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
     setNativeLauncher(false)
     setError('')
     setLoading(true)
-    void window.iptv.nativePlayerOpen({
-      url: resolvedUrl,
-      title: playerLabel,
-      startPosition: start,
-      isLive: false,
-      headers: { Referer: 'https://vixsrc.to/' },
-      referer: 'https://vixsrc.to/',
-    })
-      .then((result) => {
+    void (async () => {
+      try {
+        const result = await window.iptv.nativePlayerOpen!({
+          url: resolvedUrl,
+          title: playerLabel,
+          startPosition: start,
+          isLive: false,
+          headers: { Referer: 'https://vixsrc.to/' },
+          referer: 'https://vixsrc.to/',
+        })
         setLoading(false)
-        if (!result.ok) setError(result.error || 'Player nativo non disponibile')
-      })
-      .catch(() => {
+        if (!result.ok) {
+          setError(result.error || 'Player nativo non disponibile')
+          return
+        }
+        const position = Number(result.position) || 0
+        const total = Number(result.duration) || 0
+        if (total > 0) {
+          onProgress({
+            mediaType,
+            tmdbId: id,
+            season,
+            episode,
+            position,
+            duration: total,
+            title: title || undefined,
+            poster,
+          })
+        }
+        setCurrentTime(position)
+        setDuration(total)
+        if (result.ended) setEnded(true)
+        else setNativeLauncher(true)
+      } catch {
         setLoading(false)
         setError('Player nativo non disponibile')
-      })
-  }, [androidNative, episode, id, mediaType, playerLabel, resolvedUrl, season])
+      }
+    })()
+  }, [androidNative, episode, id, mediaType, onProgress, playerLabel, poster, resolvedUrl, season, title])
 
   useEffect(() => {
     let active = true

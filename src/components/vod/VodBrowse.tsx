@@ -11,6 +11,7 @@ import {
   type TmdbGenre,
 } from '../../lib/tmdb'
 import { continueWatching, progressKey, progressPercent, seriesResume } from '../../lib/progress'
+import { VodHero } from './VodHero'
 import { VodRow, type VodRowItem } from './VodRow'
 
 interface BrowseRow {
@@ -171,14 +172,20 @@ export function VodBrowse({ mediaType, query, progress, tmdbConfigured, onOpen, 
     )
   }
 
-  const itemsFor = (row: BrowseRow): VodRowItem[] => row.cards.map((card) => ({
+  const itemsFor = (row: BrowseRow): VodRowItem[] => row.cards.map((card, index) => ({
     card,
     percent: percentFor(card),
     subtitle: row.subtitles?.[card.id],
+    rank: row.key !== 'continue' && !row.key.startsWith('search') && !row.key.startsWith('genre') && index < 10
+      ? index + 1
+      : undefined,
   }))
 
   return (
     <div className="vod-browse">
+      {!query.trim() && !genre && (
+        <VodHero mediaType={mediaType} onOpen={onOpen} onPlay={onResume} />
+      )}
       <div className="vod-genres" role="tablist" aria-label="Generi">
         <button className={genre === null ? 'is-active' : ''} onClick={() => setGenre(null)}>Tutti</button>
         {genres.map((item) => (

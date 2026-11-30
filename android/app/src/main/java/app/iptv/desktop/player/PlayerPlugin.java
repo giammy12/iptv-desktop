@@ -11,6 +11,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "NativePlayer")
 public class PlayerPlugin extends Plugin {
 
+    private PluginCall pendingCall;
+
     @PluginMethod
     public void open(PluginCall call) {
         String url = call.getString("url");
@@ -25,10 +27,19 @@ public class PlayerPlugin extends Plugin {
         String referer = call.getString("referer", "");
         JSObject headers = call.getObject("headers");
 
+        if (pendingCall != null) {
+            pendingCall.reject("player gia' aperto");
+            pendingCall = null;
+        }
+        pendingCall = call;
+
         PlayerBridge.listener = new PlayerBridge.Listener() {
             @Override
             public void onFinished(JSObject result) {
                 notifyListeners("finished", result);
+                PluginCall active = pendingCall;
+                pendingCall = null;
+                if (active != null) active.resolve(result);
                 PlayerBridge.listener = null;
             }
 
@@ -38,21 +49,26 @@ public class PlayerPlugin extends Plugin {
             }
         };
 
-        Intent intent = new Intent(getContext(), PlayerActivity.class);
-        intent.putExtra("url", url);
-        intent.putExtra("title", title);
-        intent.putExtra("isLive", isLive);
-        intent.putExtra("startPosition", startPosition);
-        intent.putExtra("userAgent", userAgent);
-        intent.putExtra("referer", referer);
-        if (headers != null) {
-            intent.putExtra("headers", headers.toString());
-        }
-        if (getActivity() != null) {
+        try {
+            Intent intent = new Intent(getContext(), PlayerActivity.class);
+            intent.putExtra("url", url);
+            intent.putExtra("title", title);
+            intent.putExtra("isLive", isLive);
+            intent.putExtra("startPosition", startPosition);
+            intent.putExtra("userAgent", userAgent);
+            intent.putExtra("referer", referer);
+            if (headers != null) {
+                intent.putExtra("headers", headers.toString());
+            }
+            if (getActivity() == null) {
+                pendingCall = null;
+                call.reject("activity non disponibile");
+                return;
+            }
             getActivity().startActivity(intent);
+        } catch (Exception error) {
+            pendingCall = null;
+            call.reject(error.getMessage());
         }
-        JSObject result = new JSObject();
-        result.put("ok", true);
-        call.resolve(result);
     }
 }

@@ -6,6 +6,7 @@ export interface VodRowItem {
   card: MediaCard
   percent?: number
   subtitle?: string
+  rank?: number
 }
 
 interface VodRowProps {
@@ -27,12 +28,13 @@ export function VodRow({ title, items, onSelect, actionLabel, onAction }: VodRow
         )}
       </header>
       <div className="vod-row-scroller">
-        {items.map(({ card, percent, subtitle }) => (
+        {items.map(({ card, percent, subtitle, rank }) => (
           <VodCard
             key={`${card.mediaType}-${card.id}`}
             card={card}
             percent={percent}
             subtitle={subtitle}
+            rank={rank}
             onSelect={() => onSelect(card)}
           />
         ))}

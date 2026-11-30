@@ -270,7 +270,8 @@ export async function installNativeBridge(): Promise<void> {
     },
 
     async authRestore() {
-      return { ok: true, user: (await currentUser()) ? publicUser((await currentUser())!) : null }
+      const user = await currentUser()
+      return { ok: true, user: user ? publicUser(user) : null }
     },
 
     async authLogout() {
@@ -450,5 +451,9 @@ export async function installNativeBridge(): Promise<void> {
     const event = new CustomEvent('iptv:back', { cancelable: true })
     const handled = !window.dispatchEvent(event)
     if (!handled) void CapacitorApp.exitApp()
+  })
+
+  CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+    if (isActive) window.dispatchEvent(new Event('iptv:focus-first'))
   })
 }
