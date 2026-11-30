@@ -377,6 +377,55 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
   }, [attempt, androidNative, episode, id, mediaType, resolvedUrl, season])
 
   useEffect(() => {
+    if (androidNative || !resolvedUrl) return
+    const video = videoRef.current
+    if (!video) return
+    let stopped = false
+
+    const tryResume = () => {
+      if (stopped || resumeAppliedRef.current) return
+      const entry = progressRef.current[progressKey(mediaType, id, season, episode)]
+      const resume = resumePosition(entry, entry?.duration || 0)
+      if (resume <= 0) {
+        resumeAppliedRef.current = true
+        return
+      }
+      const total = Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : (entry?.duration || 0)
+      if (total > 0 && resume > total - 10) {
+        resumeAppliedRef.current = true
+        return
+      }
+      if (video.readyState < 1) return
+      try {
+        video.currentTime = resume
+      } catch {
+        return
+      }
+      resumeAppliedRef.current = true
+      lastSavedRef.current = resume
+      setCurrentTime(resume)
+    }
+
+    const events: Array<keyof HTMLMediaElementEventMap> = ['loadedmetadata', 'loadeddata', 'durationchange', 'canplay', 'playing']
+    events.forEach((name) => video.addEventListener(name, tryResume))
+    const timer = window.setInterval(tryResume, 500)
+    const stopTimer = window.setTimeout(() => {
+      stopped = true
+      window.clearInterval(timer)
+    }, 25000)
+    tryResume()
+
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      window.clearTimeout(stopTimer)
+      events.forEach((name) => video.removeEventListener(name, tryResume))
+    }
+  }, [androidNative, resolvedUrl, mediaType, id, season, episode])
+
+  useEffect(() => {
     if (!androidNative || !resolvedUrl) return
     if (openedForRef.current === resolvedUrl) return
     openedForRef.current = resolvedUrl
