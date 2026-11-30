@@ -40,6 +40,7 @@ public class PlayerActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean finished = false;
     private boolean isLive = false;
+    private long pendingSeekMs = 0;
 
     private final Runnable progressRunnable = new Runnable() {
         @Override
@@ -124,11 +125,19 @@ public class PlayerActivity extends AppCompatActivity {
             player.setMediaSource(mediaSource, startMs);
             player.setPlayWhenReady(true);
             player.prepare();
+            if (startMs > 0) {
+                pendingSeekMs = startMs;
+                player.seekTo(startMs);
+            }
         }
 
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_READY && pendingSeekMs > 0) {
+                    player.seekTo(pendingSeekMs);
+                    pendingSeekMs = 0;
+                }
                 if (state == Player.STATE_ENDED) {
                     finishWithResult(true, null);
                 }

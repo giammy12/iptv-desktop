@@ -2,17 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CalendarDays,
   Check,
-  ChevronDown,
   CircleAlert,
-  Clapperboard,
   LayoutList,
+  Library,
   LoaderCircle,
-  Menu,
   Plus,
   Radio,
   RefreshCw,
   Search,
+  Settings,
   Star,
+  Tv,
   X,
 } from 'lucide-react'
 import type { AppData, Channel, EpgSource, MediaFavorite, MediaType, NewEpgInput, NewPlaylistInput, Playlist, ProgressMap, User } from './types'
@@ -23,7 +23,7 @@ import { continueWatching, progressKey } from './lib/progress'
 import { Sidebar, type AppMode, type LibraryView } from './components/Sidebar'
 import { AuthScreen } from './components/AuthScreen'
 import { Player } from './components/Player'
-import { ChannelList } from './components/ChannelList'
+import { ChannelShelf } from './components/ChannelShelf'
 import { SourceDialog } from './components/SourceDialog'
 import { GuideDialog } from './components/GuideDialog'
 import { SettingsDialog } from './components/SettingsDialog'
@@ -546,40 +546,60 @@ export default function App() {
     ? view === 'series' ? 'Cerca una serie…' : 'Cerca un film…'
     : 'Cerca canali, gruppi…'
   const showSearch = mode === 'iptv' || isBrowseView
+  const favoritesActive = (mode === 'iptv' && view === 'favorites') || (mode === 'vod' && view === 'media-favorites')
 
   return (
     <div className="app-shell">
-      <Sidebar
-        data={data}
-        mode={mode}
-        user={user}
-        open={sidebarOpen}
-        view={view}
-        activePlaylistId={activePlaylistId}
-        activeEpgId={data.activeEpgId}
-        mediaFavoritesCount={mediaFavorites.length}
-        continueCount={continueCount}
-        onClose={() => setSidebarOpen(false)}
-        onViewChange={changeView}
-        onPlaylistChange={(id) => { setActivePlaylistId(id); setView('all'); setVodRoute({ name: 'browse' }); setSidebarOpen(false) }}
-        onEpgChange={(id) => { setData((current) => ({ ...current, activeEpgId: id })); setSidebarOpen(false) }}
-        onAddPlaylist={() => { setSidebarOpen(false); setModal('playlist') }}
-        onAddEpg={() => { setSidebarOpen(false); setModal('epg') }}
-        onRefreshPlaylist={(playlist) => void refreshPlaylist(playlist)}
-        onDeletePlaylist={deletePlaylist}
-        onDeleteEpg={deleteEpg}
-        onSettings={() => { setSidebarOpen(false); setModal('settings') }}
-        onLogout={() => void handleLogout()}
-      />
+      {sidebarOpen && (
+        <Sidebar
+          data={data}
+          mode={mode}
+          user={user}
+          open
+          view={view}
+          activePlaylistId={activePlaylistId}
+          activeEpgId={data.activeEpgId}
+          mediaFavoritesCount={mediaFavorites.length}
+          continueCount={continueCount}
+          onClose={() => setSidebarOpen(false)}
+          onViewChange={(nextView) => { changeView(nextView); setSidebarOpen(false) }}
+          onPlaylistChange={(id) => { setActivePlaylistId(id); setView('all'); setVodRoute({ name: 'browse' }); setSidebarOpen(false) }}
+          onEpgChange={(id) => { setData((current) => ({ ...current, activeEpgId: id })); setSidebarOpen(false) }}
+          onAddPlaylist={() => { setSidebarOpen(false); setModal('playlist') }}
+          onAddEpg={() => { setSidebarOpen(false); setModal('epg') }}
+          onRefreshPlaylist={(playlist) => void refreshPlaylist(playlist)}
+          onDeletePlaylist={deletePlaylist}
+          onDeleteEpg={deleteEpg}
+          onSettings={() => { setSidebarOpen(false); setModal('settings') }}
+          onLogout={() => void handleLogout()}
+        />
+      )}
 
       <div className="app-main">
-        <header className="topbar">
-          <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Apri menu"><Menu size={21} /></button>
-          <div className="mode-switch" role="tablist" aria-label="Sezione">
-            <button className={mode === 'iptv' ? 'is-active' : ''} onClick={() => switchMode('iptv')}><Radio size={15} />IPTV</button>
-            <button className={mode === 'vod' ? 'is-active' : ''} onClick={() => switchMode('vod')}><Clapperboard size={15} />On demand</button>
+        <header className="topbar topbar--nav">
+          <div className="topbar-brand">
+            <span className="brand-mark"><Tv size={20} /></span>
+            <span className="topbar-brand-copy"><strong>IPTV</strong><small>DESKTOP</small></span>
           </div>
-          <div className="topbar-title"><span>Libreria</span><ChevronDown size={13} /><strong>{title}</strong></div>
+
+          <nav className="topbar-nav" aria-label="Sezioni">
+            <button className={mode === 'iptv' && view !== 'favorites' ? 'is-active' : ''} onClick={() => { switchMode('iptv'); changeView('all') }}>Dirette</button>
+            <button className={mode === 'vod' && view === 'movies' ? 'is-active' : ''} onClick={() => { switchMode('vod'); changeView('movies') }}>Film</button>
+            <button className={mode === 'vod' && view === 'series' ? 'is-active' : ''} onClick={() => { switchMode('vod'); changeView('series') }}>Serie</button>
+            <button className={mode === 'vod' && view === 'continue' ? 'is-active' : ''} onClick={() => { switchMode('vod'); changeView('continue') }}>Continua</button>
+            <button
+              className={favoritesActive ? 'is-active' : ''}
+              onClick={() => {
+                if (mode === 'iptv') { switchMode('iptv'); changeView('favorites') }
+                else { switchMode('vod'); changeView('media-favorites') }
+              }}
+            >Preferiti</button>
+          </nav>
+
+          <button className="topbar-library" onClick={() => setSidebarOpen(true)}>
+            <Library size={17} /><span>Libreria</span>
+          </button>
+
           {showSearch && (
             <div className="global-search">
               <Search size={17} />
@@ -587,21 +607,22 @@ export default function App() {
               {query ? <button onClick={() => setQuery('')} aria-label="Cancella ricerca"><X size={15} /></button> : <kbd>/</kbd>}
             </div>
           )}
+
           <div className="app-clock">
             <strong>{new Date(now).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</strong>
             <small>{new Date(now).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' })}</small>
           </div>
-          <div className="topbar-actions">
-            {!isVodMode && (
-              <>
-                <div className="epg-select"><CalendarDays size={16} /><select aria-label="Guida EPG attiva" value={data.activeEpgId || ''} onChange={(event) => setData((current) => ({ ...current, activeEpgId: event.target.value || null }))}><option value="">Nessuna EPG</option>{data.epgSources.map((source) => <option value={source.id} key={source.id}>{source.name}</option>)}</select></div>
-                {activeEpg?.type === 'url' && <button className="icon-button" onClick={() => void refreshEpg()} disabled={refreshing} aria-label="Aggiorna EPG" title="Aggiorna EPG"><RefreshCw className={refreshing ? 'spin' : ''} size={17} /></button>}
-                <button className="button button--secondary guide-button" onClick={() => setGuideOpen(true)}><CalendarDays size={16} /><span>Guida TV</span></button>
-                <button className="button button--primary" onClick={() => setModal('playlist')}><Plus size={17} /><span>Aggiungi lista</span></button>
-              </>
-            )}
-            {isVodMode && <span className="vod-source-badge"><Clapperboard size={15} />TMDB · vixsrc</span>}
-          </div>
+
+          {!isVodMode && <button className="icon-button" onClick={() => setGuideOpen(true)} aria-label="Guida TV" title="Guida TV"><CalendarDays size={18} /></button>}
+          {!isVodMode && activeEpg?.type === 'url' && (
+            <button className="icon-button" onClick={() => void refreshEpg()} disabled={refreshing} aria-label="Aggiorna EPG" title="Aggiorna EPG">
+              <RefreshCw className={refreshing ? 'spin' : ''} size={17} />
+            </button>
+          )}
+          <button className="topbar-avatar" onClick={() => setSidebarOpen(true)} title={user.email}>
+            <span>{(user.name || user.email).slice(0, 1).toUpperCase()}</span>
+          </button>
+          <button className="icon-button" onClick={() => setModal('settings')} aria-label="Impostazioni" title="Impostazioni"><Settings size={18} /></button>
         </header>
 
         {isVodMode ? (
@@ -661,13 +682,13 @@ export default function App() {
             )}
           </main>
         ) : (
-          <main className="content">
+          <main className="content content--live">
             <div className="library-heading">
               <div><h2>{title}</h2><p>{filteredChannels.length.toLocaleString('it-IT')} {filteredChannels.length === 1 ? 'canale' : 'canali'}{query ? ` per “${query}”` : ''}</p></div>
-              <div className="library-heading-meta">{activeEpg ? <span className="epg-connected"><Check size={13} />EPG collegata</span> : <button onClick={() => setModal('epg')}><Plus size={13} />Collega EPG</button>}<span><LayoutList size={14} />Elenco</span></div>
+              <div className="library-heading-meta">{activeEpg ? <span className="epg-connected"><Check size={13} />EPG collegata</span> : <button onClick={() => setModal('epg')}><Plus size={13} />Collega EPG</button>}<span><LayoutList size={14} />Dirette</span></div>
             </div>
 
-            <div className="workspace">
+            <div className="live-layout">
               <Player
                 channel={selectedChannel}
                 favorite={selectedChannel ? favorites.has(selectedChannel.id) : false}
@@ -677,9 +698,8 @@ export default function App() {
                 onPrevious={() => moveChannel(-1)}
                 onNext={() => moveChannel(1)}
               />
-              <section className="channel-panel">
-                <header className="channel-panel-header"><div><Radio size={17} /><strong>Canali</strong></div><span>{filteredChannels.length.toLocaleString('it-IT')}</span></header>
-                <ChannelList
+              {data.channels.length > 0 && (
+                <ChannelShelf
                   channels={filteredChannels}
                   selectedId={selectedChannelId || undefined}
                   favorites={favorites}
@@ -688,8 +708,12 @@ export default function App() {
                   onSelect={(channel) => setSelectedChannelId(channel.id)}
                   onToggleFavorite={toggleFavorite}
                 />
-                {data.channels.length === 0 && <button className="channel-panel-add" onClick={() => setModal('playlist')}><Plus size={16} />Importa la tua prima playlist</button>}
-              </section>
+              )}
+              {data.channels.length === 0 && (
+                <button className="button button--primary live-import" onClick={() => setModal('playlist')}>
+                  <Plus size={17} />Importa la tua prima playlist
+                </button>
+              )}
             </div>
           </main>
         )}
