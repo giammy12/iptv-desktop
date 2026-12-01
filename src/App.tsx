@@ -658,7 +658,6 @@ export default function App() {
                   else { switchMode('vod'); changeView('media-favorites') }
                 }}
               >La mia lista</button>
-              <button onClick={() => setSidebarOpen(true)}>Libreria</button>
             </nav>
             <div className="tv-top-actions">
               <div className="tv-search">

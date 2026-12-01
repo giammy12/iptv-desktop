@@ -137,7 +137,8 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
           title: playerLabel,
           startPosition: start,
           isLive: false,
-          headers: { Referer: 'https://vixsrc.to/' },
+          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
+          headers: { Referer: 'https://vixsrc.to/', Origin: 'https://vixsrc.to', Accept: '*/*' },
           referer: 'https://vixsrc.to/',
         })
         setLoading(false)

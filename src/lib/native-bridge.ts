@@ -172,13 +172,32 @@ async function httpRequest(url: string, options: { method?: string; headers?: Re
   }
 }
 
+const PROVIDER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
+
 function providerHeaders(accept: string): Record<string, string> {
   return {
-    'User-Agent': PLATFORM_USER_AGENT,
+    'User-Agent': PROVIDER_USER_AGENT,
     Referer: 'https://vixsrc.to/',
+    Origin: 'https://vixsrc.to',
     Accept: accept,
+    'Accept-Language': 'it-IT,it;q=0.9,en;q=0.8',
+    'Cache-Control': 'no-cache',
+    Pragma: 'no-cache',
   }
 }
+
+async function providerRequest(url: string, accept: string) {
+  let last = await httpRequest(url, { headers: providerHeaders(accept) })
+  if (last.status === 403 || last.status === 429) {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    last = await httpRequest(url, {
+      headers: { ...providerHeaders(accept), Referer: url, Origin: 'https://vixsrc.to' },
+    })
+  }
+  return last
+}
+
+const vodResolveCache = new Map<string, { result: VodResolveResult; timestamp: number }>()
 
 async function resolveVodStream(input: { mediaType: string; tmdbId: number; season?: number; episode?: number }): Promise<VodResolveResult> {
   const mediaType = input.mediaType === 'tv' ? 'tv' : 'movie'
@@ -186,17 +205,20 @@ async function resolveVodStream(input: { mediaType: string; tmdbId: number; seas
   if (!Number.isInteger(tmdbId) || tmdbId <= 0) return { ok: false, error: 'Identificativo non valido' }
   const season = mediaType === 'tv' ? Math.max(1, Number(input.season) || 1) : 0
   const episode = mediaType === 'tv' ? Math.max(1, Number(input.episode) || 1) : 0
+  const cacheKey = `${mediaType}:${tmdbId}:${season}:${episode}`
+  const cached = vodResolveCache.get(cacheKey)
+  if (cached && Date.now() - cached.timestamp < 5 * 60 * 1000) return cached.result
   const apiPath = mediaType === 'tv'
     ? `/api/tv/${tmdbId}/${season}/${episode}?lang=it`
     : `/api/movie/${tmdbId}?lang=it`
   try {
-    const api = await httpRequest(`https://vixsrc.to${apiPath}`, { headers: providerHeaders('application/json, text/plain, */*') })
+    const api = await providerRequest(`https://vixsrc.to${apiPath}`, 'application/json, text/plain, */*')
     if (api.status === 404) return { ok: false, error: 'Contenuto non disponibile sul provider' }
     if (api.status < 200 || api.status >= 300) return { ok: false, error: `Provider non disponibile (HTTP ${api.status})` }
     const payload = JSON.parse(api.body) as { src?: string }
     if (!payload.src) return { ok: false, error: 'Risposta del provider non valida' }
     const embedUrl = new URL(payload.src, 'https://vixsrc.to')
-    const embed = await httpRequest(embedUrl.href, { headers: providerHeaders('text/html,application/xhtml+xml') })
+    const embed = await providerRequest(embedUrl.href, 'text/html,application/xhtml+xml')
     if (embed.status < 200 || embed.status >= 300) return { ok: false, error: `Player del provider non disponibile (HTTP ${embed.status})` }
     const html = embed.body
     const blockStart = html.indexOf('window.masterPlaylist')
@@ -222,7 +244,9 @@ async function resolveVodStream(input: { mediaType: string; tmdbId: number; seas
     url.searchParams.set('expires', expires)
     if (asn) url.searchParams.set('asn', asn)
     url.searchParams.set('cf', '1')
-    return { ok: true, url: url.href, referer: 'https://vixsrc.to/', expiresAt: Number(expires) * 1000 || undefined }
+    const result: VodResolveResult = { ok: true, url: url.href, referer: 'https://vixsrc.to/', expiresAt: Number(expires) * 1000 || undefined }
+    vodResolveCache.set(cacheKey, { result, timestamp: Date.now() })
+    return result
   } catch (error) {
     return { ok: false, error: `Provider non raggiungibile: ${error instanceof Error ? error.message : 'errore di rete'}` }
   }

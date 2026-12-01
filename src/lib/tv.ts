@@ -225,4 +225,21 @@ export function installTvMode(): void {
   observer.observe(document.body, { childList: true, subtree: true })
 
   window.setTimeout(() => focusFirst(), 900)
+
+  if (isAndroidTv()) {
+    let lastInteraction = Date.now()
+    window.addEventListener('keydown', () => { lastInteraction = Date.now() }, true)
+    let attempts = 0
+    const timer = window.setInterval(() => {
+      attempts += 1
+      const hero = document.querySelector<HTMLElement>('.vod-hero-actions .button--primary')
+      const active = document.activeElement as HTMLElement | null
+      if (hero && active && active.closest('.tv-nav') && Date.now() - lastInteraction > 1400) {
+        focusElement(hero)
+        window.clearInterval(timer)
+        return
+      }
+      if (attempts >= 3) window.clearInterval(timer)
+    }, 1600)
+  }
 }
