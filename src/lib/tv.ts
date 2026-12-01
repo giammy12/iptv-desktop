@@ -5,6 +5,10 @@ export function isTvMode(): boolean {
   return document.documentElement.classList.contains(TV_CLASS)
 }
 
+export function isAndroidTv(): boolean {
+  return document.documentElement.classList.contains('android-tv')
+}
+
 function activeModal(): HTMLElement | null {
   const modals = document.querySelectorAll<HTMLElement>('.modal')
   return modals.length > 0 ? modals[modals.length - 1] : null
@@ -62,6 +66,12 @@ export function focusFirst(selector?: string): void {
     target = list[0]
   } else if (document.querySelector('.auth-card')) {
     target = list.find((element) => element.matches('input[type="email"]')) || list[0]
+  } else if (document.documentElement.classList.contains('android-tv')) {
+    target = document.querySelector<HTMLElement>('.tv-nav button.is-active')
+      || document.querySelector<HTMLElement>('.tv-nav button')
+      || document.querySelector<HTMLElement>('.vod-hero-actions .button--primary')
+      || list.find((element) => element.matches('.vod-card'))
+      || list[0]
   } else {
     target = list.find((element) => element.matches('.vod-card, .main-nav .is-active, .channel-row'))
       || list.find((element) => element.matches('.main-nav button'))
@@ -70,14 +80,80 @@ export function focusFirst(selector?: string): void {
   if (target) focusElement(target)
 }
 
+function rectOf(element: HTMLElement): DOMRect {
+  return element.getBoundingClientRect()
+}
+
+function horizontalDistance(a: DOMRect, b: DOMRect): number {
+  if (b.left > a.right) return b.left - a.right
+  if (b.right < a.left) return a.left - b.right
+  return 0
+}
+
+function verticalOverlap(a: DOMRect, b: DOMRect): number {
+  return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+}
+
 function findNext(current: HTMLElement, direction: 'up' | 'down' | 'left' | 'right'): HTMLElement | null {
-  const from = center(current)
+  const from = rectOf(current)
+  const all = candidates().filter((element) => element !== current && !current.contains(element) && !element.contains(current))
+
+  if (direction === 'left' || direction === 'right') {
+    const sameRow = all.filter((element) => {
+      const rect = rectOf(element)
+      return verticalOverlap(from, rect) > Math.min(from.height, rect.height) * 0.5
+    })
+    const pool = sameRow.length > 0 ? sameRow : all
+    let best: { element: HTMLElement; score: number } | null = null
+    for (const element of pool) {
+      const rect = rectOf(element)
+      const dx = (rect.left + rect.width / 2) - (from.left + from.width / 2)
+      if (direction === 'left' ? dx >= -2 : dx <= 2) continue
+      const score = Math.abs(dx) + Math.abs((rect.top + rect.height / 2) - (from.top + from.height / 2)) * 3
+      if (!best || score < best.score) best = { element, score }
+    }
+    if (best) return best.element
+  } else {
+    // Navigazione a righe: prima la riga adiacente, poi l'elemento più allineato.
+    const rows = new Map<number, HTMLElement[]>()
+    for (const element of all) {
+      const rect = rectOf(element)
+      const key = Math.round(rect.top / 24)
+      const list = rows.get(key) || []
+      list.push(element)
+      rows.set(key, list)
+    }
+    let targetRow: { top: number; elements: HTMLElement[] } | null = null
+    for (const elements of rows.values()) {
+      const top = Math.min(...elements.map((element) => rectOf(element).top))
+      if (direction === 'up' && top >= from.top - 4) continue
+      if (direction === 'down' && top <= from.top + from.height - 8) continue
+      if (!targetRow
+        || (direction === 'up' ? top > targetRow.top : top < targetRow.top)) {
+        targetRow = { top, elements }
+      }
+    }
+    if (targetRow) {
+      let best: { element: HTMLElement; score: number } | null = null
+      for (const element of targetRow.elements) {
+        const rect = rectOf(element)
+        const overlap = horizontalDistance(from, rect)
+        const centerDelta = Math.abs((rect.left + rect.width / 2) - (from.left + from.width / 2))
+        const score = overlap * 2 + centerDelta
+        if (!best || score < best.score) best = { element, score }
+      }
+      if (best) return best.element
+    }
+  }
+
+  // Fallback geometrico per layout misti e modali.
+  const fromCenter = center(current)
   let best: { element: HTMLElement; score: number } | null = null
-  for (const element of candidates()) {
-    if (element === current || current.contains(element) || element.contains(current)) continue
-    const to = center(element)
-    const dx = to.x - from.x
-    const dy = to.y - from.y
+  for (const element of all) {
+    const rect = rectOf(element)
+    const to = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    const dx = to.x - fromCenter.x
+    const dy = to.y - fromCenter.y
     let primary = 0
     let secondary = 0
     if (direction === 'left') {

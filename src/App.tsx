@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import type { AppData, Channel, EpgSource, MediaFavorite, MediaType, NewEpgInput, NewPlaylistInput, Playlist, ProgressMap, User } from './types'
-import { parseM3u } from './lib/m3u'
+import { parseM3u, parseM3uEpgUrls } from './lib/m3u'
 import { epgKey, groupProgrammes, parseXmltv } from './lib/epg'
 import { createId, emptyData, normalizeData, normalizeProgress } from './lib/storage'
 import { continueWatching, progressKey } from './lib/progress'
@@ -32,6 +32,7 @@ import { VodDetail } from './components/vod/VodDetail'
 import { VodPlayer, type VodProgressPayload } from './components/vod/VodPlayer'
 import { ContinueWatching } from './components/vod/ContinueWatching'
 import { MediaFavorites } from './components/vod/MediaFavorites'
+import { isAndroidTv } from './lib/tv'
 
 type ModalName = 'playlist' | 'epg' | 'settings' | null
 type Toast = { type: 'success' | 'error' | 'info'; message: string }
@@ -78,6 +79,7 @@ export default function App() {
   const mediaFavoritesRef = useRef<MediaFavorite[]>([])
   const zapRef = useRef('')
   const zapTimerRef = useRef<number | null>(null)
+  const epgSyncRef = useRef(false)
 
   const notify = useCallback((message: string, type: Toast['type'] = 'success') => {
     setToast({ message, type })
@@ -373,6 +375,65 @@ export default function App() {
     return input.content
   }
 
+  const syncPlaylistEpg = async (content: string) => {
+    const urls = parseM3uEpgUrls(content)
+    if (urls.length === 0) return
+    const known = new Set(data.epgSources.map((source) => source.url).filter(Boolean))
+    const targets = urls.filter((url) => !known.has(url))
+    if (targets.length === 0) return
+
+    const added: EpgSource[] = []
+    for (const url of targets.slice(0, 3)) {
+      try {
+        let text = await fetchRemoteText(url)
+        if (text.charCodeAt(0) === 0x1f && text.charCodeAt(1) === 0x8b) {
+          const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0) & 0xff)
+          const stream = new Blob([bytes.buffer as ArrayBuffer]).stream().pipeThrough(new DecompressionStream('gzip'))
+          text = await new Response(stream).text()
+        }
+        const programmes = parseXmltv(text)
+        if (programmes.length === 0) continue
+        const host = (() => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return 'playlist' } })()
+        added.push({
+          id: createId(),
+          name: `EPG ${host}`,
+          type: 'url',
+          url,
+          programmes,
+          lastUpdated: new Date().toISOString(),
+        })
+      } catch {
+        // Una sorgente EPG non raggiungibile non blocca le altre.
+      }
+    }
+    if (added.length === 0) return
+    setData((current) => {
+      const already = new Set(current.epgSources.map((source) => source.url).filter(Boolean))
+      const fresh = added.filter((source) => source.url && !already.has(source.url))
+      if (fresh.length === 0) return current
+      return {
+        ...current,
+        epgSources: [...current.epgSources, ...fresh],
+        activeEpgId: current.activeEpgId || fresh[0].id,
+      }
+    })
+    notify(`${added.length} guida${added.length === 1 ? '' : ' EPG'} importata dalla playlist`)
+  }
+
+  useEffect(() => {
+    if (epgSyncRef.current || !user || data.epgSources.length > 0) return
+    const playlist = data.playlists.find((item) => item.type === 'url' && item.url)
+    if (!playlist?.url) return
+    epgSyncRef.current = true
+    const timer = window.setTimeout(() => {
+      fetchRemoteText(playlist.url!)
+        .then((content) => syncPlaylistEpg(content))
+        .catch(() => {})
+    }, 2500)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.epgSources.length, data.playlists, user])
+
   const addPlaylist = async (input: NewPlaylistInput) => {
     const id = createId()
     const content = await getSourceText(input)
@@ -395,6 +456,7 @@ export default function App() {
     setVodRoute({ name: 'browse' })
     setQuery('')
     notify(`${channels.length.toLocaleString('it-IT')} canali caricati correttamente`)
+    void syncPlaylistEpg(content)
   }
 
   const refreshPlaylist = async (playlist: Playlist) => {
@@ -411,6 +473,7 @@ export default function App() {
         favorites: current.favorites.filter((id) => !current.channels.some((channel) => channel.id === id && channel.playlistId === playlist.id) || ids.has(id)),
       }))
       notify('Playlist aggiornata')
+      void syncPlaylistEpg(content)
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Aggiornamento non riuscito', 'error')
     } finally {
@@ -547,6 +610,7 @@ export default function App() {
     : 'Cerca canali, gruppi…'
   const showSearch = mode === 'iptv' || isBrowseView
   const favoritesActive = (mode === 'iptv' && view === 'favorites') || (mode === 'vod' && view === 'media-favorites')
+  const androidTv = isAndroidTv()
 
   return (
     <div className="app-shell">
@@ -576,6 +640,37 @@ export default function App() {
       )}
 
       <div className="app-main">
+        {androidTv ? (
+          <header className={`tv-topbar ${isVodMode ? 'is-overlay' : ''}`}>
+            <div className="tv-brand">
+              <span className="tv-brand-mark"><Tv size={22} /></span>
+              <strong>IPTV</strong>
+            </div>
+            <nav className="tv-nav" aria-label="Sezioni">
+              <button className={mode === 'vod' && view === 'movies' ? 'is-active' : ''} onClick={() => { switchMode('vod'); changeView('movies') }}>Film</button>
+              <button className={mode === 'vod' && view === 'series' ? 'is-active' : ''} onClick={() => { switchMode('vod'); changeView('series') }}>Serie TV</button>
+              <button className={mode === 'iptv' && view !== 'favorites' ? 'is-active' : ''} onClick={() => { switchMode('iptv'); changeView('all') }}>Dirette</button>
+              <button className={mode === 'vod' && view === 'continue' ? 'is-active' : ''} onClick={() => { switchMode('vod'); changeView('continue') }}>Continua</button>
+              <button
+                className={favoritesActive ? 'is-active' : ''}
+                onClick={() => {
+                  if (mode === 'iptv') { switchMode('iptv'); changeView('favorites') }
+                  else { switchMode('vod'); changeView('media-favorites') }
+                }}
+              >La mia lista</button>
+              <button onClick={() => setSidebarOpen(true)}>Libreria</button>
+            </nav>
+            <div className="tv-top-actions">
+              <div className="tv-search">
+                <Search size={18} />
+                <input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchPlaceholder} aria-label="Cerca" />
+                {query && <button onClick={() => setQuery('')} aria-label="Cancella ricerca"><X size={16} /></button>}
+              </div>
+              <span className="tv-clock">{new Date(now).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</span>
+              <button className="tv-avatar" onClick={() => setSidebarOpen(true)} title={user.email}>{(user.name || user.email).slice(0, 1).toUpperCase()}</button>
+            </div>
+          </header>
+        ) : (
         <header className="topbar topbar--nav">
           <div className="topbar-brand">
             <span className="brand-mark"><Tv size={20} /></span>
@@ -624,12 +719,13 @@ export default function App() {
           </button>
           <button className="icon-button" onClick={() => setModal('settings')} aria-label="Impostazioni" title="Impostazioni"><Settings size={18} /></button>
         </header>
+        )}
 
         {isVodMode ? (
-          <main className="content content--vod">
+          <main className={`content content--vod ${vodRoute.name === 'browse' ? 'is-browse' : ''}`}>
             {vodRoute.name === 'browse' && (
               <>
-                {isBrowseView && (
+                {isBrowseView && !androidTv && (
                   <div className="library-heading">
                     <div><h2>{title}</h2><p>Catalogo TMDB · riproduzione tramite provider esterno</p></div>
                     <div className="library-heading-meta"><span><LayoutList size={14} />Catalogo online</span></div>

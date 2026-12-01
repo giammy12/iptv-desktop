@@ -335,3 +335,16 @@ export function parseM3u(content: string, playlistId: string, baseUrl?: string):
   if (channels.length === 0) throw new Error('Nessun canale trovato nella playlist')
   return channels
 }
+
+export function parseM3uEpgUrls(content: string): string[] {
+  const firstLine = content.split(/\r?\n/, 1)[0] || ''
+  if (!/^#EXTM3U/i.test(firstLine)) return []
+  const match = /(?:url-tvg|x-tvg-url)\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(firstLine)
+  const value = match?.[1] || match?.[2]
+  if (!value) return []
+  const urls = value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => /^https?:\/\//i.test(item))
+  return [...new Set(urls)]
+}

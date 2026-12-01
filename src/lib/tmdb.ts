@@ -92,6 +92,7 @@ export interface MediaCard {
   year?: string
   rating?: number
   poster?: string
+  backdrop?: string
   overview?: string
 }
 
@@ -191,6 +192,7 @@ export function toCard(item: TmdbMedia, fallbackType?: MediaType): MediaCard | u
     year: mediaYear(item),
     rating: typeof item.vote_average === 'number' && item.vote_average > 0 ? item.vote_average : undefined,
     poster: posterUrl(item.poster_path),
+    backdrop: backdropUrl(item.backdrop_path, 'w780'),
     overview: item.overview || undefined,
   }
 }

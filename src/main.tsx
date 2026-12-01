@@ -10,6 +10,9 @@ async function bootstrap() {
     const { installNativeBridge } = await import('./lib/native-bridge')
     await installNativeBridge()
   }
+  if (Capacitor.getPlatform() === 'android') {
+    document.documentElement.classList.add('android-tv')
+  }
   if (Capacitor.isNativePlatform() || new URLSearchParams(window.location.search).has('tv')) {
     const { installTvMode } = await import('./lib/tv')
     installTvMode()

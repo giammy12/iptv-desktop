@@ -284,8 +284,24 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
         player.addEventListener('audiotrackschanged', handleAudioChange)
         player.addEventListener('audiotrackchanged', handleAudioChange)
         player.addEventListener('texttrackchanged', handleTextChange)
+        let liveEdgeApplied = false
+        const seekLiveEdge = () => {
+          if (liveEdgeApplied || !player.isLive()) return
+          try {
+            const range = player.seekRange()
+            if (!range || !Number.isFinite(range.end) || range.end <= 0) return
+            liveEdgeApplied = true
+            const target = Math.max(range.start, range.end - 2)
+            if (Math.abs(video.currentTime - target) > 8) video.currentTime = target
+          } catch {
+            // Il live edge non è ancora disponibile: riproverà al prossimo evento.
+          }
+        }
+        player.addEventListener('loaded', seekLiveEdge)
+        player.addEventListener('streaming', seekLiveEdge)
         await player.load(url, undefined, mimeType)
         if (disposed) return
+        seekLiveEdge()
         syncVariantTracks()
         syncTextTracks()
         setLoading(false)

@@ -114,7 +114,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         if (url != null && !url.isEmpty()) {
             MediaItem item = MediaItem.fromUri(url);
-            long startMs = (!isLive && startPosition > 0) ? (long) (startPosition * 1000) : 0;
+            long startMs = (!isLive && startPosition > 0) ? (long) (startPosition * 1000) : C.TIME_UNSET;
             String lower = url.toLowerCase();
             MediaSource mediaSource;
             if (lower.contains(".m3u8") || lower.contains("/playlist/")) {
@@ -125,7 +125,7 @@ public class PlayerActivity extends AppCompatActivity {
             player.setMediaSource(mediaSource, startMs);
             player.setPlayWhenReady(true);
             player.prepare();
-            if (startMs > 0) {
+            if (!isLive && startMs > 0) {
                 pendingSeekMs = startMs;
                 player.seekTo(startMs);
             }
@@ -134,9 +134,13 @@ public class PlayerActivity extends AppCompatActivity {
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_READY && pendingSeekMs > 0) {
-                    player.seekTo(pendingSeekMs);
-                    pendingSeekMs = 0;
+                if (state == Player.STATE_READY) {
+                    if (isLive) {
+                        player.seekToDefaultPosition();
+                    } else if (pendingSeekMs > 0) {
+                        player.seekTo(pendingSeekMs);
+                        pendingSeekMs = 0;
+                    }
                 }
                 if (state == Player.STATE_ENDED) {
                     finishWithResult(true, null);
