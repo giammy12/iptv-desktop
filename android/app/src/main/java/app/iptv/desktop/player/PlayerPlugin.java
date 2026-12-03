@@ -25,7 +25,9 @@ public class PlayerPlugin extends Plugin {
         double startPosition = call.getDouble("startPosition", 0.0);
         String userAgent = call.getString("userAgent", "");
         String referer = call.getString("referer", "");
+        String manifestType = call.getString("manifestType", "");
         JSObject headers = call.getObject("headers");
+        JSObject clearKeys = call.getObject("clearKeys");
 
         if (pendingCall != null) {
             pendingCall.reject("player gia' aperto");
@@ -57,8 +59,12 @@ public class PlayerPlugin extends Plugin {
             intent.putExtra("startPosition", startPosition);
             intent.putExtra("userAgent", userAgent);
             intent.putExtra("referer", referer);
+            intent.putExtra("manifestType", manifestType);
             if (headers != null) {
                 intent.putExtra("headers", headers.toString());
+            }
+            if (clearKeys != null) {
+                intent.putExtra("clearKeys", clearKeys.toString());
             }
             if (getActivity() == null) {
                 pendingCall = null;

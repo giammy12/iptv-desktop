@@ -33,6 +33,7 @@ import { VodPlayer, type VodProgressPayload } from './components/vod/VodPlayer'
 import { ContinueWatching } from './components/vod/ContinueWatching'
 import { MediaFavorites } from './components/vod/MediaFavorites'
 import { isAndroidTv } from './lib/tv'
+import { TvApp } from './tv/TvApp'
 
 type ModalName = 'playlist' | 'epg' | 'settings' | null
 type Toast = { type: 'success' | 'error' | 'info'; message: string }
@@ -286,6 +287,7 @@ export default function App() {
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      if (isAndroidTv()) return
       const target = event.target as HTMLElement | null
       const editing = target?.closest('input, textarea, select, [contenteditable="true"]')
       if (!isVodMode && document.documentElement.classList.contains('tv') && !editing && !modal && !guideOpen && /^[0-9]$/.test(event.key)) {
@@ -338,6 +340,7 @@ export default function App() {
 
   useEffect(() => {
     const handleBack = (event: Event) => {
+      if (isAndroidTv()) return
       if (modal) { setModal(null); event.preventDefault(); return }
       if (guideOpen) { setGuideOpen(false); event.preventDefault(); return }
       if (sidebarOpen) { setSidebarOpen(false); event.preventDefault(); return }
@@ -588,6 +591,22 @@ export default function App() {
           <button className="button button--ghost" onClick={() => void handleLogout()}>Esci</button>
         </div>
       </div>
+    )
+  }
+
+  if (isAndroidTv()) {
+    return (
+      <TvApp
+        user={user}
+        channels={data.channels}
+        progress={progress}
+        mediaFavorites={mediaFavorites}
+        isMediaFavorite={isMediaFavorite}
+        onToggleMediaFavorite={toggleMediaFavorite}
+        onVodProgress={updateVodProgress}
+        onAddPlaylistUrl={(url, name) => addPlaylist({ type: 'url', url, name: name || undefined })}
+        onLogout={() => void handleLogout()}
+      />
     )
   }
 

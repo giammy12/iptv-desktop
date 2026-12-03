@@ -118,6 +118,8 @@ export interface NativePlayerOptions {
   headers?: Record<string, string>
   userAgent?: string
   referer?: string
+  manifestType?: 'dash' | 'hls' | 'mpegts' | 'native'
+  clearKeys?: Record<string, string>
 }
 
 export interface NativePlayerEvent {
@@ -205,4 +207,11 @@ export interface DesktopApi {
   saveSettings: (settings: AppSettings) => Promise<SettingsInfo>
   openExternal: (url: string) => Promise<void>
   setWindowFullscreen: (value: boolean) => Promise<OkResult>
+  pairingStart?: (port?: number) => Promise<PairingStartResult>
+  pairingStop?: () => Promise<void>
+  onPairingSubmit?: (listener: (data: { url: string; name: string }) => void) => () => void
 }
+
+export type PairingStartResult =
+  | { ok: true; ip: string; port: number; url: string }
+  | { ok: false; error: string }

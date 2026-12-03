@@ -19,15 +19,23 @@ import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.dash.DashMediaSource;
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
+import androidx.media3.exoplayer.drm.DrmSessionManager;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.ui.PlayerView;
 
+import android.util.Base64;
+
 import com.getcapacitor.JSObject;
 
 import org.json.JSONObject;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -40,7 +48,10 @@ public class PlayerActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean finished = false;
     private boolean isLive = false;
+    private boolean liveSeekDone = false;
     private long pendingSeekMs = 0;
+    private int retryCount = 0;
+    private static final int MAX_RETRIES = 2;
 
     private final Runnable progressRunnable = new Runnable() {
         @Override
@@ -67,6 +78,7 @@ public class PlayerActivity extends AppCompatActivity {
         double startPosition = getIntent().getDoubleExtra("startPosition", 0);
         String userAgent = getIntent().getStringExtra("userAgent");
         String referer = getIntent().getStringExtra("referer");
+        String manifestType = getIntent().getStringExtra("manifestType");
 
         if (title != null && !title.isEmpty()) {
             titleView.setText(title);
@@ -90,6 +102,36 @@ public class PlayerActivity extends AppCompatActivity {
         }
         if (referer != null && !referer.isEmpty()) headers.put("Referer", referer);
         if (userAgent != null && !userAgent.isEmpty()) headers.put("User-Agent", userAgent);
+
+        // Chiavi ClearKey (canali cifrati tipo Sky): keyId(hex) -> key(hex).
+        Map<String, String> clearKeys = new HashMap<>();
+        String clearKeysJson = getIntent().getStringExtra("clearKeys");
+        if (clearKeysJson != null && !clearKeysJson.isEmpty()) {
+            try {
+                JSONObject object = new JSONObject(clearKeysJson);
+                Iterator<String> it = object.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    String v = object.optString(k, "");
+                    if (!k.isEmpty() && !v.isEmpty()) clearKeys.put(k, v);
+                }
+            } catch (Exception ignored) {
+                // Chiavi non valide: si prosegue senza DRM.
+            }
+        }
+        DrmSessionManager drmManager = null;
+        if (!clearKeys.isEmpty()) {
+            try {
+                byte[] jwk = clearKeyJwk(clearKeys);
+                drmManager = new DefaultDrmSessionManager.Builder()
+                        .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                        .setMultiSession(true)
+                        .build(new LocalMediaDrmCallback(jwk));
+            } catch (Exception ignored) {
+                drmManager = null;
+            }
+        }
+        final DrmSessionManager drmFinal = drmManager;
 
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent != null && !userAgent.isEmpty()
@@ -116,11 +158,26 @@ public class PlayerActivity extends AppCompatActivity {
             MediaItem item = MediaItem.fromUri(url);
             long startMs = (!isLive && startPosition > 0) ? (long) (startPosition * 1000) : C.TIME_UNSET;
             String lower = url.toLowerCase();
+            String type = manifestType != null ? manifestType.toLowerCase() : "";
+            // Sceglie la sorgente dal tipo dichiarato dalla playlist e, in mancanza,
+            // dall'URL. I flussi mpegts/ts e senza estensione passano per il
+            // factory di default (contiene l'extractor MPEG-TS).
+            boolean isDash = type.equals("dash") || lower.contains(".mpd");
+            boolean isHls = type.equals("hls") || lower.contains(".m3u8") || lower.contains("/playlist/") || lower.contains("/hls/");
             MediaSource mediaSource;
-            if (lower.contains(".m3u8") || lower.contains("/playlist/")) {
-                mediaSource = new HlsMediaSource.Factory(httpFactory).createMediaSource(item);
+            if (isDash) {
+                DashMediaSource.Factory factory = new DashMediaSource.Factory(httpFactory);
+                if (drmFinal != null) factory.setDrmSessionManagerProvider(mi -> drmFinal);
+                mediaSource = factory.createMediaSource(item);
+            } else if (isHls) {
+                HlsMediaSource.Factory factory = new HlsMediaSource.Factory(httpFactory)
+                        .setAllowChunklessPreparation(true);
+                if (drmFinal != null) factory.setDrmSessionManagerProvider(mi -> drmFinal);
+                mediaSource = factory.createMediaSource(item);
             } else {
-                mediaSource = new DefaultMediaSourceFactory(httpFactory).createMediaSource(item);
+                DefaultMediaSourceFactory factory = new DefaultMediaSourceFactory(httpFactory);
+                if (drmFinal != null) factory.setDrmSessionManagerProvider(mi -> drmFinal);
+                mediaSource = factory.createMediaSource(item);
             }
             player.setMediaSource(mediaSource, startMs);
             player.setPlayWhenReady(true);
@@ -135,9 +192,13 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) {
-                    if (isLive) {
+                    retryCount = 0;
+                    // Per i live allineiamo al bordo diretta UNA sola volta: farlo a
+                    // ogni STATE_READY generava un loop seek -> flush -> rebuffer.
+                    if (isLive && !liveSeekDone) {
+                        liveSeekDone = true;
                         player.seekToDefaultPosition();
-                    } else if (pendingSeekMs > 0) {
+                    } else if (!isLive && pendingSeekMs > 0) {
                         player.seekTo(pendingSeekMs);
                         pendingSeekMs = 0;
                     }
@@ -149,7 +210,20 @@ public class PlayerActivity extends AppCompatActivity {
 
             @Override
             public void onPlayerError(PlaybackException error) {
-                finishWithResult(false, error.getMessage());
+                // Ritenta gli errori transitori (rete/sorgente) prima di arrendersi.
+                if (retryCount < MAX_RETRIES && player != null && !finished) {
+                    retryCount += 1;
+                    handler.postDelayed(() -> {
+                        if (player != null && !finished) {
+                            player.prepare();
+                            player.setPlayWhenReady(true);
+                        }
+                    }, 900);
+                    return;
+                }
+                String code = error.getErrorCodeName();
+                String message = error.getMessage();
+                finishWithResult(false, (message != null && !message.isEmpty()) ? code + " · " + message : code);
             }
         });
 
@@ -228,5 +302,47 @@ public class PlayerActivity extends AppCompatActivity {
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         controller.hide(WindowInsetsCompat.Type.systemBars());
         controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    }
+
+    /**
+     * Costruisce una licenza ClearKey nel formato JWK Set che ExoPlayer
+     * (LocalMediaDrmCallback) si aspetta: ogni coppia keyId/key in esadecimale
+     * viene convertita in base64url senza padding.
+     * { "keys":[{"kty":"oct","kid":"<b64url kid>","k":"<b64url key>"}], "type":"temporary" }
+     */
+    private static byte[] clearKeyJwk(Map<String, String> keys) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"keys\":[");
+        boolean first = true;
+        for (Map.Entry<String, String> entry : keys.entrySet()) {
+            byte[] kid = hexToBytes(entry.getKey());
+            byte[] key = hexToBytes(entry.getValue());
+            if (kid == null || key == null) continue;
+            if (!first) sb.append(",");
+            first = false;
+            sb.append("{\"kty\":\"oct\",\"kid\":\"").append(b64url(kid))
+              .append("\",\"k\":\"").append(b64url(key)).append("\"}");
+        }
+        sb.append("],\"type\":\"temporary\"}");
+        return sb.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String b64url(byte[] bytes) {
+        return Base64.encodeToString(bytes, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+    }
+
+    private static byte[] hexToBytes(String value) {
+        if (value == null) return null;
+        String s = value.trim().toLowerCase();
+        int len = s.length();
+        if (len == 0 || len % 2 != 0) return null;
+        byte[] out = new byte[len / 2];
+        for (int i = 0; i < len; i += 2) {
+            int hi = Character.digit(s.charAt(i), 16);
+            int lo = Character.digit(s.charAt(i + 1), 16);
+            if (hi < 0 || lo < 0) return null;
+            out[i / 2] = (byte) ((hi << 4) | lo);
+        }
+        return out;
     }
 }

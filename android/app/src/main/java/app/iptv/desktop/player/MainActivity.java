@@ -12,6 +12,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(PlayerPlugin.class);
+        registerPlugin(PairingPlugin.class);
+        registerPlugin(VodExtractorPlugin.class);
         super.onCreate(savedInstanceState);
         hideSystemUi();
     }

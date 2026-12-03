@@ -40,6 +40,20 @@ interface NativePlayerPlugin {
 
 const NativePlayer = registerPlugin<NativePlayerPlugin>('NativePlayer')
 
+interface PairingPlugin {
+  start(options: { port?: number }): Promise<{ ok: boolean; ip?: string; port?: number; url?: string; error?: string }>
+  stop(): Promise<void>
+  addListener(eventName: 'submit', listener: (event: { url: string; name: string }) => void): Promise<{ remove: () => Promise<void> }>
+}
+
+const Pairing = registerPlugin<PairingPlugin>('Pairing')
+
+interface VodExtractorPlugin {
+  extract(options: { pageUrl: string; apiUrl: string }): Promise<{ ok: boolean; html?: string; error?: string }>
+}
+
+const VodExtractor = registerPlugin<VodExtractorPlugin>('VodExtractor')
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
   for (const byte of bytes) binary += String.fromCharCode(byte)
@@ -172,32 +186,55 @@ async function httpRequest(url: string, options: { method?: string; headers?: Re
   }
 }
 
-const PROVIDER_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
-
-function providerHeaders(accept: string): Record<string, string> {
-  return {
-    'User-Agent': PROVIDER_USER_AGENT,
-    Referer: 'https://vixsrc.to/',
-    Origin: 'https://vixsrc.to',
-    Accept: accept,
-    'Accept-Language': 'it-IT,it;q=0.9,en;q=0.8',
-    'Cache-Control': 'no-cache',
-    Pragma: 'no-cache',
-  }
-}
-
-async function providerRequest(url: string, accept: string) {
-  let last = await httpRequest(url, { headers: providerHeaders(accept) })
-  if (last.status === 403 || last.status === 429) {
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    last = await httpRequest(url, {
-      headers: { ...providerHeaders(accept), Referer: url, Origin: 'https://vixsrc.to' },
-    })
-  }
-  return last
-}
-
 const vodResolveCache = new Map<string, { result: VodResolveResult; timestamp: number }>()
+
+interface MasterPlaylist {
+  url: string
+  token?: string
+  expires?: string
+  asn?: string
+}
+
+/**
+ * Estrae il manifest HLS dall'HTML della pagina embed di vixsrc. Gestisce la
+ * struttura `window.masterPlaylist = { params: { token, expires }, url }` con
+ * virgolette singole o doppie, e un eventuale `window.streams`.
+ */
+function extractMasterPlaylist(html: string): MasterPlaylist | undefined {
+  const start = html.indexOf('masterPlaylist')
+  const block = start >= 0 ? html.slice(start, start + 6000) : html
+  const pick = (name: string): string | undefined => {
+    const re = new RegExp(`["']?${name}["']?\\s*:\\s*["']([^"']+)["']`, 'i')
+    return re.exec(block)?.[1]
+  }
+  const token = pick('token')
+  const expires = pick('expires')
+  const asn = pick('asn') || ''
+  let playlist = /\burl\s*:\s*["']([^"']+)["']/i.exec(block)?.[1]
+  if (!playlist) {
+    const streamsMatch = /window\.streams\s*=\s*(\[[\s\S]*?\]);/.exec(html)
+    if (streamsMatch) {
+      try {
+        const streams = JSON.parse(streamsMatch[1]) as Array<{ active?: boolean; url?: string }>
+        playlist = (streams.find((stream) => stream.active) || streams[0])?.url
+      } catch { playlist = undefined }
+    }
+  }
+  if (!playlist) playlist = /https?:\/\/[^"'\s]+\.m3u8[^"'\s]*/i.exec(html)?.[0]
+  if (!playlist) return undefined
+  return { url: playlist, token, expires, asn }
+}
+
+function buildPlaylistUrl(master: MasterPlaylist): string {
+  const url = new URL(master.url, 'https://vixsrc.to')
+  if (master.token) url.searchParams.set('token', master.token)
+  if (master.expires) url.searchParams.set('expires', master.expires)
+  if (master.asn) url.searchParams.set('asn', master.asn)
+  // Stesso parametro usato dalla versione desktop che funziona: il CDN
+  // risponde 403 se manca o se si usa un valore diverso (es. h=1).
+  if (!url.searchParams.has('cf')) url.searchParams.set('cf', '1')
+  return url.href
+}
 
 async function resolveVodStream(input: { mediaType: string; tmdbId: number; season?: number; episode?: number }): Promise<VodResolveResult> {
   const mediaType = input.mediaType === 'tv' ? 'tv' : 'movie'
@@ -207,44 +244,41 @@ async function resolveVodStream(input: { mediaType: string; tmdbId: number; seas
   const episode = mediaType === 'tv' ? Math.max(1, Number(input.episode) || 1) : 0
   const cacheKey = `${mediaType}:${tmdbId}:${season}:${episode}`
   const cached = vodResolveCache.get(cacheKey)
-  if (cached && Date.now() - cached.timestamp < 5 * 60 * 1000) return cached.result
+  if (cached && cached.result.ok && Date.now() - cached.timestamp < 4 * 60 * 1000) return cached.result
+
+  const pagePath = mediaType === 'tv'
+    ? `/tv/${tmdbId}/${season}/${episode}`
+    : `/movie/${tmdbId}`
   const apiPath = mediaType === 'tv'
-    ? `/api/tv/${tmdbId}/${season}/${episode}?lang=it`
-    : `/api/movie/${tmdbId}?lang=it`
+    ? `/api/tv/${tmdbId}/${season}/${episode}`
+    : `/api/movie/${tmdbId}`
+
   try {
-    const api = await providerRequest(`https://vixsrc.to${apiPath}`, 'application/json, text/plain, */*')
-    if (api.status === 404) return { ok: false, error: 'Contenuto non disponibile sul provider' }
-    if (api.status < 200 || api.status >= 300) return { ok: false, error: `Provider non disponibile (HTTP ${api.status})` }
-    const payload = JSON.parse(api.body) as { src?: string }
-    if (!payload.src) return { ok: false, error: 'Risposta del provider non valida' }
-    const embedUrl = new URL(payload.src, 'https://vixsrc.to')
-    const embed = await providerRequest(embedUrl.href, 'text/html,application/xhtml+xml')
-    if (embed.status < 200 || embed.status >= 300) return { ok: false, error: `Player del provider non disponibile (HTTP ${embed.status})` }
-    const html = embed.body
-    const blockStart = html.indexOf('window.masterPlaylist')
-    const block = blockStart >= 0 ? html.slice(blockStart, blockStart + 4000) : ''
-    const token = /'token'\s*:\s*'([^']+)'/.exec(block)?.[1]
-    const expires = /'expires'\s*:\s*'([^']+)'/.exec(block)?.[1]
-    const asn = /'asn'\s*:\s*'([^']*)'/.exec(block)?.[1] || ''
-    let playlist = /url\s*:\s*'([^']+)'/.exec(block)?.[1]
-    if (!playlist) {
-      const streamsMatch = /window\.streams\s*=\s*(\[[\s\S]*?\]);/.exec(html)
-      if (streamsMatch) {
-        try {
-          const streams = JSON.parse(streamsMatch[1]) as Array<{ active?: boolean; url?: string }>
-          playlist = (streams.find((stream) => stream.active) || streams[0])?.url
-        } catch {
-          playlist = undefined
-        }
-      }
+    // Estrazione del SOLO manifest tramite una WebView headless (Chromium): la
+    // WebView entra nell'origine vixsrc.to e fa un fetch same-origin /api -> /embed
+    // (passa Cloudflare, nessun CORS), restituendo l'HTML con window.masterPlaylist.
+    // Non si vede ed è distrutta subito: la riproduzione è poi sul player nativo
+    // ExoPlayer, con i nostri comandi e la nostra barra di avanzamento.
+    const extracted = await VodExtractor.extract({
+      pageUrl: `https://vixsrc.to${pagePath}?lang=it`,
+      apiUrl: `https://vixsrc.to${apiPath}?lang=it`,
+    })
+
+    if (!extracted.ok || !extracted.html) {
+      return { ok: false, error: extracted.error || 'Manifest del provider non riconosciuto (il sito potrebbe aver cambiato formato).' }
     }
-    if (!playlist || !token || !expires) return { ok: false, error: 'Manifest del provider non riconosciuto' }
-    const url = new URL(playlist)
-    url.searchParams.set('token', token)
-    url.searchParams.set('expires', expires)
-    if (asn) url.searchParams.set('asn', asn)
-    url.searchParams.set('cf', '1')
-    const result: VodResolveResult = { ok: true, url: url.href, referer: 'https://vixsrc.to/', expiresAt: Number(expires) * 1000 || undefined }
+
+    const master = extractMasterPlaylist(extracted.html)
+    if (!master || !master.token || !master.expires) {
+      return { ok: false, error: 'Manifest del provider non riconosciuto (token mancante o formato cambiato).' }
+    }
+
+    const result: VodResolveResult = {
+      ok: true,
+      url: buildPlaylistUrl(master),
+      referer: 'https://vixsrc.to/',
+      expiresAt: master.expires ? Number(master.expires) * 1000 || undefined : undefined,
+    }
     vodResolveCache.set(cacheKey, { result, timestamp: Date.now() })
     return result
   } catch (error) {
@@ -444,6 +478,25 @@ export async function installNativeBridge(): Promise<void> {
 
     async openExternal(url) {
       await Browser.open({ url })
+    },
+
+    async pairingStart(port) {
+      try {
+        const result = await Pairing.start({ port: port ?? 8787 })
+        if (!result.ok || !result.url) return { ok: false, error: result.error || 'Server locale non avviato' }
+        return { ok: true, ip: result.ip || '', port: result.port || 0, url: result.url }
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : 'Server locale non avviato' }
+      }
+    },
+
+    async pairingStop() {
+      try { await Pairing.stop() } catch { /* già fermo */ }
+    },
+
+    onPairingSubmit(listener) {
+      const handle = Pairing.addListener('submit', (event) => listener({ url: event.url, name: event.name }))
+      return () => { void handle.then((item) => item.remove()) }
     },
 
     async setWindowFullscreen() {
