@@ -5,7 +5,7 @@ App desktop per Windows e Linux che riproduce liste IPTV in formato **M3U/M3U8**
 ## Funzioni
 
 - Import di playlist da URL HTTP/HTTPS o da file locale `.m3u` / `.m3u8`.
-- Aggiornamento delle playlist remote.
+- Aggiornamento automatico delle playlist remote: controllo all’avvio, ogni ora e al ritorno in primo piano; download quando la lista ha più di 24 ore, con retry dopo un’ora in caso di errore.
 - Lettura di `tvg-id`, `tvg-name`, `tvg-logo`, `group-title` e opzioni VLC `http-user-agent` / `http-referrer`.
 - Supporto a header personalizzati tramite `#EXTVLCOPT`, `#EXTHTTP`, `#KODIPROP inputstream.adaptive.stream_headers` / `manifest_headers` e parametri dopo `|` nell’URL. Gli header `inputstream.adaptive` hanno precedenza sugli altri formati.
 - Tipo di player dichiarato dalla lista tramite `#KODIPROP manifest_type` / `file_type` per ogni canale.
@@ -54,6 +54,12 @@ npm run dev
 ```
 
 Vite avvia l'interfaccia su `http://127.0.0.1:5173`; Electron si apre automaticamente.
+
+## Aggiornamento automatico playlist
+
+Le playlist importate da URL vengono riscaricate e riparsate automaticamente quando sono più vecchie di 24 ore. Il controllo avviene 5 secondi dopo l’accesso, ogni ora, quando la finestra torna in primo piano e quando torna la connessione. In caso di errore viene ritentato dopo un’ora.
+
+Le playlist importate da file locale non vengono aggiornate automaticamente. Se l’app è chiusa non esegue download in background: il refresh parte alla successiva apertura.
 
 ## Debug del traffico HTTP con HTTP Toolkit
 

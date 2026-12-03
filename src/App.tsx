@@ -20,6 +20,7 @@ import { parseM3u, parseM3uEpgUrls } from './lib/m3u'
 import { epgKey, groupProgrammes, parseXmltv } from './lib/epg'
 import { createId, emptyData, normalizeData, normalizeProgress } from './lib/storage'
 import { continueWatching, progressKey } from './lib/progress'
+import { isPlaylistRefreshDue } from './lib/refresh'
 import { Sidebar, type AppMode, type LibraryView } from './components/Sidebar'
 import { AuthScreen } from './components/AuthScreen'
 import { Player } from './components/Player'
@@ -81,6 +82,9 @@ export default function App() {
   const zapRef = useRef('')
   const zapTimerRef = useRef<number | null>(null)
   const epgSyncRef = useRef(false)
+  const dataRef = useRef(data)
+  const refreshPlaylistRef = useRef<(playlist: Playlist, options?: { silent?: boolean }) => Promise<void>>(async () => {})
+  const refreshingPlaylists = useRef(new Set<string>())
 
   const notify = useCallback((message: string, type: Toast['type'] = 'success') => {
     setToast({ message, type })
@@ -132,6 +136,10 @@ export default function App() {
       })
     return () => { active = false }
   }, [user])
+
+  useEffect(() => {
+    dataRef.current = data
+  }, [data])
 
   useEffect(() => {
     if (!loaded || !user) return
@@ -462,27 +470,75 @@ export default function App() {
     void syncPlaylistEpg(content)
   }
 
-  const refreshPlaylist = async (playlist: Playlist) => {
-    if (refreshing) return
-    setRefreshing(true)
+  const refreshPlaylist = async (playlist: Playlist, options: { silent?: boolean } = {}) => {
+    if (!playlist.url || refreshingPlaylists.current.has(playlist.id)) return
+    refreshingPlaylists.current.add(playlist.id)
+    if (!options.silent) setRefreshing(true)
+    setData((current) => ({
+      ...current,
+      playlists: current.playlists.map((item) => item.id === playlist.id
+        ? { ...item, lastRefreshAttempt: new Date().toISOString() }
+        : item),
+    }))
     try {
-      const content = await fetchRemoteText(playlist.url!)
+      const content = await fetchRemoteText(playlist.url)
+      if (!dataRef.current.playlists.some((item) => item.id === playlist.id)) return
       const channels = parseM3u(content, playlist.id, playlist.url)
       const ids = new Set(channels.map((channel) => channel.id))
       setData((current) => ({
         ...current,
-        playlists: current.playlists.map((item) => item.id === playlist.id ? { ...item, channelCount: channels.length, lastUpdated: new Date().toISOString() } : item),
+        playlists: current.playlists.map((item) => item.id === playlist.id
+          ? { ...item, channelCount: channels.length, lastUpdated: new Date().toISOString() }
+          : item),
         channels: [...current.channels.filter((channel) => channel.playlistId !== playlist.id), ...channels],
         favorites: current.favorites.filter((id) => !current.channels.some((channel) => channel.id === id && channel.playlistId === playlist.id) || ids.has(id)),
       }))
-      notify('Playlist aggiornata')
+      notify(
+        options.silent ? `Playlist aggiornata automaticamente: ${playlist.name}` : 'Playlist aggiornata',
+        options.silent ? 'info' : 'success',
+      )
       void syncPlaylistEpg(content)
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Aggiornamento non riuscito', 'error')
+      if (options.silent) {
+        console.error('Automatic playlist refresh failed:', playlist.name, error)
+      } else {
+        notify(error instanceof Error ? error.message : 'Aggiornamento non riuscito', 'error')
+      }
     } finally {
-      setRefreshing(false)
+      refreshingPlaylists.current.delete(playlist.id)
+      if (!options.silent) setRefreshing(false)
     }
   }
+  refreshPlaylistRef.current = refreshPlaylist
+
+  useEffect(() => {
+    if (!loaded || !user) return
+    let running = false
+    const checkDuePlaylists = async () => {
+      if (running) return
+      running = true
+      try {
+        const due = dataRef.current.playlists.filter((playlist) => isPlaylistRefreshDue(playlist))
+        for (const playlist of due) {
+          await refreshPlaylistRef.current(playlist, { silent: true })
+        }
+      } finally {
+        running = false
+      }
+    }
+    const initialTimer = window.setTimeout(() => void checkDuePlaylists(), 5_000)
+    const hourlyTimer = window.setInterval(() => void checkDuePlaylists(), 60 * 60 * 1000)
+    const handleOnline = () => void checkDuePlaylists()
+    const handleFocus = () => void checkDuePlaylists()
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('focus', handleFocus)
+    return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(hourlyTimer)
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('focus', handleFocus)
+    }
+  }, [loaded, user])
 
   const deletePlaylist = (playlist: Playlist) => {
     if (!window.confirm(`Eliminare “${playlist.name}” e i suoi canali dall’app?`)) return
