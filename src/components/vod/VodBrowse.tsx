@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CircleAlert, LoaderCircle, Popcorn, RefreshCw, Settings } from 'lucide-react'
+import { CircleAlert, LoaderCircle, Popcorn, RefreshCw, Settings, Sparkles } from 'lucide-react'
 import type { MediaType, ProgressMap } from '../../types'
 import {
   discover,
   mediaGenres,
   mediaList,
-  searchMulti,
   toCards,
   type MediaCard,
   type TmdbGenre,
 } from '../../lib/tmdb'
 import { continueWatching, progressKey, progressPercent, seriesResume } from '../../lib/progress'
+import { describeSmartSearch, smartSearch } from '../../lib/search'
+import { VodCard } from './VodCard'
 import { VodHero } from './VodHero'
 import { VodRow, type VodRowItem } from './VodRow'
 
@@ -54,6 +55,9 @@ export function VodBrowse({ mediaType, query, progress, tmdbConfigured, onOpen, 
   const [reloadToken, setReloadToken] = useState(0)
   const [visibleRows, setVisibleRows] = useState(3)
 
+  const [searchResult, setSearchResult] = useState<{ title: string; hint?: string; cards: MediaCard[] } | null>(null)
+  const [genreState, setGenreState] = useState<{ name: string; cards: MediaCard[]; page: number; done: boolean } | null>(null)
+
   useEffect(() => {
     setGenre(null)
     setRows([])
@@ -81,22 +85,81 @@ export function VodBrowse({ mediaType, query, progress, tmdbConfigured, onOpen, 
     return resume ? progressPercent(resume.entry) : 0
   }, [progress])
 
+  // Ricerca "intelligente": titolo + argomento (keyword TMDB) + generi.
   useEffect(() => {
     if (!tmdbConfigured) return
     let active = true
     const trimmed = query.trim()
+    setGenreState(null)
+    if (!trimmed) {
+      setSearchResult(null)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setLoading(true)
+      setError('')
+      setRows([])
+      smartSearch(trimmed, { mediaType })
+        .then((result) => {
+          if (!active) return
+          setSearchResult({
+            title: `Risultati per “${trimmed}”`,
+            hint: describeSmartSearch(result) || undefined,
+            cards: result.cards,
+          })
+        })
+        .catch((reason: unknown) => {
+          if (active) setError(reason instanceof Error ? reason.message : 'Ricerca non riuscita')
+        })
+        .finally(() => { if (active) setLoading(false) })
+    }, 400)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [mediaType, query, tmdbConfigured])
+
+  // Selezione di un genere: griglia con paginazione.
+  useEffect(() => {
+    if (!tmdbConfigured || genre === null) {
+      setGenreState(null)
+      return
+    }
+    let active = true
+    const name = genresRef.current.find((item) => item.id === genre)?.name || 'Genere'
+    setGenreState({ name, cards: [], page: 1, done: false })
+    setLoading(true)
+    discover(mediaType, genre, 1)
+      .then((result) => {
+        if (!active) return
+        const cards = toCards(result.results || [], mediaType)
+        setGenreState({ name, cards, page: 1, done: (result.page || 1) >= (result.total_pages || 1) })
+      })
+      .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Caricamento non riuscito') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [genre, mediaType, tmdbConfigured])
+
+  const loadMoreGenre = () => {
+    const current = genreState
+    if (!current || current.done || loading || genre === null) return
+    const nextPage = current.page + 1
+    setLoading(true)
+    discover(mediaType, genre, nextPage)
+      .then((result) => {
+        const cards = toCards(result.results || [], mediaType)
+        setGenreState((state) => state
+          ? { name: state.name, cards: [...state.cards, ...cards], page: nextPage, done: (result.page || nextPage) >= (result.total_pages || 1) }
+          : state)
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Caricamento non riuscito'))
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    if (!tmdbConfigured) return
+    const trimmed = query.trim()
+    if (trimmed || genre !== null) return
+    let active = true
 
     const load = async (): Promise<BrowseRow[]> => {
-      if (trimmed) {
-        const data = await searchMulti(trimmed)
-        const cards = toCards(data.results || [], mediaType).filter((card) => card.mediaType === mediaType)
-        return [{ key: 'search', title: `Risultati per “${trimmed}”`, cards }]
-      }
-      if (genre) {
-        const data = await discover(mediaType, genre)
-        const name = genresRef.current.find((item) => item.id === genre)?.name || 'Genere'
-        return [{ key: `genre-${genre}`, title: name, cards: toCards(data.results || [], mediaType) }]
-      }
       const next: BrowseRow[] = []
       const resumable = continueWatching(progress, mediaType).filter((item) => item.entry.tmdbId)
       if (resumable.length > 0) {
@@ -176,21 +239,46 @@ export function VodBrowse({ mediaType, query, progress, tmdbConfigured, onOpen, 
     card,
     percent: percentFor(card),
     subtitle: row.subtitles?.[card.id],
-    rank: row.key !== 'continue' && !row.key.startsWith('search') && !row.key.startsWith('genre') && index < 10
-      ? index + 1
-      : undefined,
+    rank: row.key !== 'continue' && index < 10 ? index + 1 : undefined,
   }))
+
+  const gridHeader = (title: string, hint?: string, count?: number) => (
+    <header className="vod-results-head">
+      <div>
+        <h2>{title}</h2>
+        {hint && <p className="vod-results-hint"><Sparkles size={13} />{hint}</p>}
+        {typeof count === 'number' && <p>{count.toLocaleString('it-IT')} {count === 1 ? 'titolo' : 'titoli'}{mediaType === 'movie' ? ' · film' : ' · serie'}</p>}
+      </div>
+    </header>
+  )
+
+  const gridCards = (cards: MediaCard[], onPick: (card: MediaCard) => void) => (
+    <div className="vod-grid">
+      {cards.map((card) => (
+        <VodCard
+          key={`${card.mediaType}-${card.id}`}
+          card={card}
+          percent={percentFor(card)}
+          onSelect={() => onPick(card)}
+        />
+      ))}
+    </div>
+  )
 
   return (
     <div className="vod-browse">
       {!query.trim() && !genre && (
         <VodHero mediaType={mediaType} onOpen={onOpen} onPlay={onResume} />
       )}
-      <div className="vod-genres" role="tablist" aria-label="Generi">
-        <button className={genre === null ? 'is-active' : ''} onClick={() => setGenre(null)}>Tutti</button>
-        {genres.map((item) => (
-          <button key={item.id} className={genre === item.id ? 'is-active' : ''} onClick={() => setGenre(item.id)}>{item.name}</button>
-        ))}
+
+      <div className="vod-genres-section">
+        <span className="vod-genres-label">Sfoglia per genere</span>
+        <div className="vod-genres" role="tablist" aria-label="Generi">
+          <button className={genre === null ? 'is-active' : ''} onClick={() => setGenre(null)}>Tutti</button>
+          {genres.map((item) => (
+            <button key={item.id} className={genre === item.id ? 'is-active' : ''} onClick={() => setGenre(item.id)}>{item.name}</button>
+          ))}
+        </div>
       </div>
 
       {error ? (
@@ -200,8 +288,31 @@ export function VodBrowse({ mediaType, query, progress, tmdbConfigured, onOpen, 
           <p>{error}</p>
           <button className="button button--secondary" onClick={() => setReloadToken((value) => value + 1)}><RefreshCw size={15} />Riprova</button>
         </div>
-      ) : loading && rows.length === 0 ? (
+      ) : loading && !searchResult && !genreState && rows.length === 0 ? (
         <div className="vod-loading"><LoaderCircle className="spin" size={24} /><span>Caricamento catalogo…</span></div>
+      ) : searchResult ? (
+        <section className="vod-section">
+          {gridHeader(searchResult.title, searchResult.hint, searchResult.cards.length)}
+          {searchResult.cards.length > 0
+            ? gridCards(searchResult.cards, (card) => onOpen(card.mediaType, card.id))
+            : (
+              <div className="vod-empty">
+                <span className="empty-icon"><CircleAlert size={22} /></span>
+                <strong>Nessun risultato</strong>
+                <p>Prova con un altro termine, un genere (“horror”) o un argomento (“zombie”, “terremoti”, “viaggio nel tempo”).</p>
+              </div>
+            )}
+        </section>
+      ) : genreState ? (
+        <section className="vod-section">
+          {gridHeader(genreState.name, undefined, genreState.cards.length)}
+          {genreState.cards.length > 0 ? gridCards(genreState.cards, (card) => onOpen(card.mediaType, card.id)) : null}
+          {!genreState.done && genreState.cards.length > 0 && (
+            <button className="load-more load-more--center" onClick={loadMoreGenre} disabled={loading}>
+              <RefreshCw className={loading ? 'spin' : ''} size={14} />Carica altri titoli
+            </button>
+          )}
+        </section>
       ) : (
         <>
           {rows.slice(0, visibleRows).map((row) => (

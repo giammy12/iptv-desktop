@@ -74,33 +74,60 @@ function rowOf(element: HTMLElement): HTMLElement | null {
   return element.closest<HTMLElement>('[data-focus-row]')
 }
 
+const SCROLL_OVERFLOWS = /(auto|scroll)/
+
+function isScrollableY(node: HTMLElement, style: CSSStyleDeclaration): boolean {
+  return SCROLL_OVERFLOWS.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1
+}
+
+function isScrollableX(node: HTMLElement, style: CSSStyleDeclaration): boolean {
+  return SCROLL_OVERFLOWS.test(style.overflowX) && node.scrollWidth > node.clientWidth + 1
+}
+
 /**
- * Sposta a fuoco e centra l'elemento (pagina in verticale, riga in orizzontale).
- * Lo scorrimento è ISTANTANEO: su hardware TV debole (Fire TV) tre animazioni
- * "smooth" simultanee a ogni pressione del telecomando generavano lag evidente.
+ * Scorre tutti i contenitori scrollabili che circondano l'elemento (dal più
+ * vicino al più esterno) fino a portarlo completamente in vista. Niente
+ * scorciatoie: la griglia dei risultati di ricerca e i rail orizzontali hanno
+ * spesso contenitori annidati, e ognuno deve contribuire allo scorrimento.
+ */
+function scrollContainersTo(element: HTMLElement): void {
+  let node: HTMLElement | null = element.parentElement
+  while (node instanceof HTMLElement) {
+    const style = window.getComputedStyle(node)
+    if (isScrollableY(node, style)) {
+      const container = node.getBoundingClientRect()
+      const rect = element.getBoundingClientRect()
+      const margin = Math.min(56, container.height / 4)
+      const fullyVisible = rect.top >= container.top + margin && rect.bottom <= container.bottom - margin
+      if (!fullyVisible) {
+        const delta = (rect.top + rect.height / 2) - (container.top + container.height / 2)
+        if (Math.abs(delta) > 4) node.scrollTop += delta
+      }
+    }
+    if (isScrollableX(node, style)) {
+      const container = node.getBoundingClientRect()
+      const rect = element.getBoundingClientRect()
+      const margin = Math.min(64, container.width / 6)
+      const fullyVisible = rect.left >= container.left + margin && rect.right <= container.right - margin
+      if (!fullyVisible) {
+        const delta = (rect.left + rect.width / 2) - (container.left + container.width / 2)
+        if (Math.abs(delta) > 4) node.scrollLeft += delta
+      }
+    }
+    node = node.parentElement
+  }
+}
+
+/**
+ * Sposta a fuoco e centra l'elemento in tutti i contenitori scrollabili
+ * (pagina in verticale, riga in orizzontale, griglia dei risultati, colonne).
+ * Lo scorrimento è ISTANTANEO: su hardware TV debole (Fire TV) animazioni
+ * multiple a ogni pressione del telecomando generavano lag evidente.
  */
 export function focusElement(element: HTMLElement, opts: { keepPreferred?: boolean } = {}): void {
   if (!opts.keepPreferred) preferredX = centerX(rectOf(element))
   element.focus({ preventScroll: true })
-  // Scroll orizzontale della riga (se è uno scroller).
-  const row = element.closest<HTMLElement>('[data-focus-scroller]')
-  if (row) {
-    const rRect = row.getBoundingClientRect()
-    const eRect = element.getBoundingClientRect()
-    const target = eRect.left - rRect.left - (rRect.width - eRect.width) / 2
-    if (Math.abs(target) > 1) row.scrollBy({ left: target, behavior: 'auto' })
-  }
-  // Centratura verticale sul contenitore scrollabile principale (o fallback nativo).
-  const page = element.closest<HTMLElement>('[data-focus-page]')
-  if (page) {
-    const pRect = page.getBoundingClientRect()
-    const eRect = element.getBoundingClientRect()
-    const mid = pRect.top + pRect.height / 2
-    const delta = centerY(eRect) - mid
-    if (Math.abs(delta) > 4) page.scrollBy({ top: delta, behavior: 'auto' })
-  } else {
-    element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' })
-  }
+  scrollContainersTo(element)
 }
 
 function current(): HTMLElement | null {

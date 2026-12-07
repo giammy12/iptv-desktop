@@ -582,3 +582,106 @@
   display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%;
   background: rgba(46,160,67,.2); color: #3fb950;
 }
+
+/* ==================================================================
+   Aurora refresh — identità visiva allineata al desktop + generi,
+   griglia risultati e focus più preciso.
+   ================================================================== */
+.tv-root {
+  --tv-accent: #5d8bff;
+  --tv-accent-2: #3ee0c2;
+  --tv-radius: 12px;
+}
+
+.tv-logo-mark {
+  background: linear-gradient(135deg, var(--tv-accent), var(--tv-accent-2));
+  color: #04101f;
+}
+.ntv-nav-item:focus {
+  outline: 3px solid rgba(146, 182, 255, 0.9);
+  outline-offset: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.ntv-avatar:focus { outline: 3px solid rgba(146, 182, 255, 0.9); outline-offset: 3px; background: rgba(255, 255, 255, 0.08); }
+
+.tvcard-progress span,
+.tv-episode-bar span { background: linear-gradient(90deg, var(--tv-accent), var(--tv-accent-2)); }
+.tvhero-kicker { color: var(--tv-accent-2); }
+
+.tvcard {
+  border-radius: 14px;
+  transition: transform .16s ease;
+}
+.tvcard-poster {
+  outline: 3px solid transparent;
+  outline-offset: 4px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #171b26, #0d1017);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+.tvcard:focus .tvcard-poster {
+  transform: scale(1.07);
+  outline-color: #fff;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(146, 182, 255, 0.35);
+}
+.tvcard-play { background: linear-gradient(145deg, #a9c8ff, #4ee4c7); color: #04101f; }
+
+.tv-episode-thumb { outline: 3px solid transparent; outline-offset: 4px; border-radius: 10px; }
+.tv-episode:focus .tv-episode-thumb { transform: scale(1.05); outline-color: #fff; }
+
+.tvbtn { border-radius: 10px; }
+.tvbtn:focus { outline: 3px solid rgba(255, 255, 255, 0.9); outline-offset: 3px; transform: scale(1.04); }
+.tvbtn--primary { background: linear-gradient(145deg, #a9c8ff, #4ee4c7); color: #04101f; }
+.tvbtn--primary:focus { outline-color: #fff; box-shadow: none; }
+
+/* --- Righe generi --------------------------------------------------------- */
+.tvrow--genres { margin: 20px 0 6px; }
+.tv-genre-track { gap: 9px; padding-top: 4px; }
+.tv-genre {
+  flex: 0 0 auto;
+  padding: 9px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--tv-dim);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .14s, color .14s, transform .14s, border-color .14s;
+}
+.tv-genre:hover { color: #fff; border-color: rgba(146, 182, 255, 0.35); }
+.tv-genre.is-active {
+  border-color: rgba(146, 182, 255, 0.55);
+  color: #fff;
+  background: linear-gradient(135deg, rgba(93, 139, 255, 0.32), rgba(62, 224, 194, 0.14));
+}
+.tv-genre:focus {
+  outline: none;
+  background: #fff;
+  color: #0a0a0e;
+  border-color: #fff;
+  transform: scale(1.05);
+}
+
+.tvrow-count { margin-left: 10px; color: var(--tv-dim); font-size: 13px; font-weight: 600; }
+.tvrow-title--tight { padding: 0 0 12px; }
+.tv-grid--browse { padding-bottom: 10px; }
+.tvbtn--more { margin: 16px var(--tv-safe) 4px; }
+.tvbtn--more:disabled { opacity: 0.7; }
+
+/* --- Ricerca -------------------------------------------------------------- */
+.ntv-search { align-items: flex-start; }
+.ntv-search-note { margin: -6px 0 16px; color: var(--tv-dim); font-size: 13px; line-height: 1.5; }
+.ntv-search-hint {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 12px; padding: 0;
+  color: var(--tv-accent-2);
+  font-size: 14px; font-weight: 600;
+}
+.ntv-search-right { scroll-padding-top: 16px; }
+.ntv-search-right .tv-grid { padding-bottom: 26px; }
+.tv-genre-chips { display: flex; flex-wrap: wrap; gap: 9px; padding-top: 6px; }
+.tv-genre-chips .tv-genre { font-size: 13px; padding: 8px 15px; }
+.tv-grid .tvcard { width: 100%; }

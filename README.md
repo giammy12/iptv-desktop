@@ -24,6 +24,8 @@ App desktop per Windows e Linux che riproduce liste IPTV in formato **M3U/M3U8**
 - Riproduzione tramite lo stack di rete Chromium di Electron, con header e CORS gestiti a livello di sessione.
 - **Sezione Film e Serie TV** con catalogo, poster, trame, cast, trailer e ricerca tramite **TMDB**.
 - **Riproduzione on demand** tramite provider esterno: l’URL viene costruito con il `tmdb_id` (`vixsrc.to/movie/{id}` e `vixsrc.to/tv/{id}/{stagione}/{episodio}`).
+- **Ricerca intelligente**: trova titoli per nome, genere o *argomento*. “zombie”, “terremoti”, “viaggio nel tempo” o “pandemia” restituiscono film e serie attinenti anche se la parola non è nel titolo (keyword TMDB, con dizionario italiano→inglese dei concetti).
+- **Navigazione per genere**: sezione “Sfoglia per genere” su desktop e TV con griglia dedicata e caricamento progressivo di altri titoli.
 - **Ripresa della visione automatica**: la posizione viene salvata ogni 10 secondi e a ogni pausa/seek, senza pulsanti manuali; alla riapertura il player riparte dal punto salvato.
 - **Player on demand completo**: velocità di riproduzione, qualità, audio, sottotitoli, picture-in-picture, schermo intero e countdown con annullamento per il passaggio automatico all’episodio successivo.
 - **Continua a guardare** con minutaggio, avanzamento, episodio corrente e passaggio all’episodio successivo al termine.
@@ -178,7 +180,7 @@ adb connect <IP-del-dispositivo>:5555
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-La UI ha una modalità TV (classi CSS `.tv`, navigazione spaziale con D-pad, focus visibile, testi e aree più grandi). Il telecomando usa le frecce per muovere il focus, OK per selezionare, Back per tornare indietro.
+La UI ha una modalità TV (classi CSS `.tv`, navigazione spaziale con D-pad, focus visibile, testi e aree più grandi). Il telecomando usa le frecce per muovere il focus, OK per selezionare, Back per tornare indietro. Il motore di navigazione scorre automaticamente pagina, righe e griglie per tenere l’elemento a fuoco sempre in vista, include la sezione “Sfoglia per genere” e la ricerca intelligente (titolo, genere e argomento) con tastiera a schermo.
 
 ## iOS
 
