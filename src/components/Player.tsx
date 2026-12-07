@@ -9,6 +9,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Plus,
   Radio,
   RotateCcw,
   SkipBack,
@@ -20,6 +21,7 @@ import {
 import type { Channel, Programme } from '../types'
 import { currentProgramme, nextProgramme } from '../lib/epg'
 import { formatTime } from '../lib/format'
+import { enterPlayerFullscreen, exitPlayerFullscreen, type FullscreenMode } from '../lib/fullscreen'
 
 import { detectStreamFormat, forcedUserAgent } from '../lib/stream'
 import { ChannelLogo } from './ChannelLogo'
@@ -32,6 +34,8 @@ interface PlayerProps {
   onToggleFavorite: (id: string) => void
   onPrevious: () => void
   onNext: () => void
+  hasChannels: boolean
+  onAddPlaylist: () => void
 }
 
 interface QualityLevel {
@@ -107,13 +111,15 @@ function cachedProbe(url: string, options: Parameters<typeof window.iptv.probeSt
   return request
 }
 
-export function Player({ channel, favorite, programmes, now, onToggleFavorite, onPrevious, onNext }: PlayerProps) {
+export function Player({ channel, favorite, programmes, now, onToggleFavorite, onPrevious, onNext, hasChannels, onAddPlaylist }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const playerRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const webviewHostRef = useRef<HTMLDivElement>(null)
   const shakaRef = useRef<shaka.Player | null>(null)
   const mpegtsRef = useRef<MpegtsPlayer | null>(null)
+  const hideTimerRef = useRef<number | null>(null)
+  const fullscreenActiveRef = useRef(false)
   const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
   const [muted, setMuted] = useState(false)
@@ -127,9 +133,22 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
   const [subtitles, setSubtitles] = useState<Array<{ index: number; label: string }>>([])
   const [subtitleIndex, setSubtitleIndex] = useState(-1)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>('none')
+  const [controlsVisible, setControlsVisible] = useState(true)
+  const [resolution, setResolution] = useState('')
   const [webFallbackUrl, setWebFallbackUrl] = useState<string | null>(null)
   const [nativeError, setNativeError] = useState('')
   const androidNative = (window.iptv.platform || 'desktop') === 'android'
+
+  const showControls = useCallback((autoHide = true) => {
+    setControlsVisible(true)
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
+    if (!autoHide) return
+    hideTimerRef.current = window.setTimeout(() => {
+      const video = videoRef.current
+      if (fullscreenActiveRef.current && video && !video.paused) setControlsVisible(false)
+    }, 3000)
+  }, [])
 
   const togglePlayback = useCallback(() => {
     const video = videoRef.current
@@ -504,37 +523,135 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
     }
   }
 
-  const fullscreen = () => {
+  const toggleFullscreen = useCallback(async () => {
     const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
     if ((window.iptv.platform || 'desktop') === 'ios' && video?.webkitEnterFullscreen) {
       video.webkitEnterFullscreen()
       return
     }
-    const stage = stageRef.current
-    if (!stage) return
-    if (document.fullscreenElement) {
-      void document.exitFullscreen()
-      return
-    }
-    if (isFullscreen) {
-      void window.iptv.setWindowFullscreen(false)
+    if (document.fullscreenElement || fullscreenMode === 'element') {
+      await exitPlayerFullscreen(fullscreenMode)
+      fullscreenActiveRef.current = false
+      setFullscreenMode('none')
       setIsFullscreen(false)
       return
     }
-    stage.requestFullscreen()
-      .then(() => setIsFullscreen(true))
-      .catch((error) => {
-        console.error('Fullscreen error', error)
-        void window.iptv.setWindowFullscreen(true)
-        setIsFullscreen(true)
-      })
-  }
+    if (fullscreenMode === 'window') {
+      await exitPlayerFullscreen('window')
+      fullscreenActiveRef.current = false
+      setFullscreenMode('none')
+      setIsFullscreen(false)
+      return
+    }
+    const stage = stageRef.current
+    if (!stage) return
+    const mode = await enterPlayerFullscreen(stage)
+    fullscreenActiveRef.current = true
+    setFullscreenMode(mode)
+    setIsFullscreen(true)
+    showControls()
+  }, [fullscreenMode, showControls])
 
   useEffect(() => {
-    const handler = () => setIsFullscreen(Boolean(document.fullscreenElement))
-    document.addEventListener('fullscreenchange', handler)
-    return () => document.removeEventListener('fullscreenchange', handler)
-  }, [])
+    const sync = () => {
+      const active = Boolean(document.fullscreenElement)
+      fullscreenActiveRef.current = active
+      setIsFullscreen(active)
+      setFullscreenMode((current) => (active ? 'element' : current === 'element' ? 'none' : current))
+      if (active) showControls()
+    }
+    document.addEventListener('fullscreenchange', sync)
+    document.addEventListener('webkitfullscreenchange', sync)
+    return () => {
+      document.removeEventListener('fullscreenchange', sync)
+      document.removeEventListener('webkitfullscreenchange', sync)
+    }
+  }, [showControls])
+
+  useEffect(() => {
+    const unsubscribe = window.iptv.onWindowFullscreenChange?.((value) => {
+      fullscreenActiveRef.current = value
+      setIsFullscreen(value)
+      setFullscreenMode(value ? 'window' : 'none')
+      if (value) showControls()
+    })
+    return () => unsubscribe?.()
+  }, [showControls])
+
+  useEffect(() => {
+    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
+    if (!isFullscreen || !playing || loading || error) {
+      setControlsVisible(true)
+      return
+    }
+    hideTimerRef.current = window.setTimeout(() => setControlsVisible(false), 3000)
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
+    }
+  }, [playing, loading, error, isFullscreen])
+
+  useEffect(() => {
+    if (!isFullscreen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [isFullscreen])
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (!channel) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.key === 'Escape' && fullscreenMode === 'window') {
+        event.preventDefault()
+        void exitPlayerFullscreen('window')
+        fullscreenActiveRef.current = false
+        setFullscreenMode('none')
+        setIsFullscreen(false)
+        return
+      }
+      if (event.code === 'Space') {
+        event.preventDefault()
+        showControls()
+        togglePlayback()
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        showControls()
+        onPrevious()
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        showControls()
+        onNext()
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        showControls()
+        setVolume((value) => Math.min(1, Number((value + 0.05).toFixed(2))))
+        setMuted(false)
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        showControls()
+        setVolume((value) => Math.max(0, Number((value - 0.05).toFixed(2))))
+        setMuted(false)
+      } else if (event.key.toLowerCase() === 'm') {
+        event.preventDefault()
+        showControls()
+        setMuted((value) => !value)
+      } else if (event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        void toggleFullscreen()
+      } else if (event.key.toLowerCase() === 'p') {
+        event.preventDefault()
+        void togglePip()
+      } else if (event.key.toLowerCase() === 'r') {
+        event.preventDefault()
+        setAttempt((value) => value + 1)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [channel, fullscreenMode, onNext, onPrevious, showControls, toggleFullscreen, togglePlayback])
 
   const openNativeLive = useCallback(async () => {
     if (!channel || !window.iptv.nativePlayerOpen) return
@@ -552,16 +669,29 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
 
   const current = currentProgramme(programmes, now)
   const next = nextProgramme(programmes, now)
+  const currentStart = current ? Date.parse(current.start) : 0
+  const currentStop = current ? Date.parse(current.stop) : 0
+  const nowPlayingPercent = current && currentStop > currentStart
+    ? Math.min(100, Math.max(0, ((now - currentStart) / (currentStop - currentStart)) * 100))
+    : 0
 
   if (!channel) {
     return (
       <section className="player-card player-card--empty">
+        <div className="welcome-glow" aria-hidden="true" />
         <div className="player-welcome">
-          <span className="welcome-visual"><span className="welcome-orbit" /><Radio size={42} /></span>
-          <span className="eyebrow">IL TUO PLAYER IPTV</span>
-          <h1>La televisione, come vuoi tu.</h1>
-          <p>Aggiungi una playlist M3U, scegli un canale e premi play.<br />Ricerca, preferiti e guida TV sono già pronti.</p>
-          <div className="welcome-features"><span>HLS</span><span>DASH</span><span>MPEG-TS</span><span>EPG XMLTV</span></div>
+          <span className="welcome-visual"><span className="welcome-orbit" /><Radio size={44} /></span>
+          <span className="eyebrow">IL TUO SPAZIO TV</span>
+          <h1>La TV che ami,<br /><em>tutta in un posto.</em></h1>
+          <p>{hasChannels
+            ? 'Scegli un canale dal rail qui accanto e premi play. La guida TV è già pronta.'
+            : 'Importa la tua lista M3U per iniziare: dirette, film, serie, EPG e preferiti sincronizzati nel tuo account.'}</p>
+          {!hasChannels && (
+            <button className="button button--primary welcome-cta" onClick={onAddPlaylist}>
+              <Plus size={18} />Importa la tua prima playlist
+            </button>
+          )}
+          <div className="welcome-features"><span>HLS</span><span>DASH</span><span>MPEG-TS</span><span>ClearKey</span><span>EPG XMLTV</span></div>
         </div>
       </section>
     )
@@ -610,7 +740,10 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
         <div className="player-heading">
           <div className="player-channel">
             <ChannelLogo name={channel.name} src={channel.logo} />
-            <div><h1>{channel.name}</h1><p>{channel.group}</p></div>
+            <div>
+              <h1>{channel.name}</h1>
+              <p>{channel.group}{current ? ` · ${current.title}` : ''}</p>
+            </div>
           </div>
           <div className="player-heading-actions">
             <span className="live-badge"><span />{loading ? 'CONNESSIONE' : 'DIRETTA'}</span>
@@ -618,16 +751,33 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
           </div>
         </div>
 
-        <div className={`video-stage ${isFullscreen ? 'is-fullscreen' : ''}`} ref={stageRef} onDoubleClick={fullscreen}>
+        {current && (
+          <div className="player-progress" title={`${current.title} · ${formatTime(current.start)}–${formatTime(current.stop)}`}>
+            <span style={{ width: `${nowPlayingPercent}%` }} />
+          </div>
+        )}
+
+        <div
+          className={`video-stage ${isFullscreen ? 'is-fullscreen' : ''} ${fullscreenMode === 'window' ? 'is-window-fullscreen' : ''} ${controlsVisible ? 'controls-visible' : 'controls-hidden'}`}
+          ref={stageRef}
+          onDoubleClick={() => void toggleFullscreen()}
+          onPointerMove={() => showControls()}
+          onPointerDown={() => showControls(false)}
+          onPointerLeave={() => { if (playing) setControlsVisible(false) }}
+        >
           <video
             ref={videoRef}
             playsInline
             autoPlay
-            onClick={togglePlayback}
+            onClick={() => { showControls(); togglePlayback() }}
             onPlay={() => { setPlaying(true); setLoading(false) }}
-            onPause={() => setPlaying(false)}
+            onPause={() => { setPlaying(false); setControlsVisible(true) }}
             onWaiting={() => setLoading(true)}
             onPlaying={() => { setPlaying(true); setLoading(false); setError('') }}
+            onLoadedMetadata={() => {
+              const video = videoRef.current
+              if (video?.videoWidth && video?.videoHeight) setResolution(`${video.videoWidth}×${video.videoHeight}`)
+            }}
           >
             {channel.subtitles?.map((track) => (
               <track
@@ -650,20 +800,39 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
               <button className="button button--primary" onClick={() => setAttempt((value) => value + 1)}><RotateCcw size={16} />Riprova</button>
             </div>
           )}
+
+          {isFullscreen && (
+            <div className="stage-topbar">
+              <div className="stage-channel">
+                <ChannelLogo name={channel.name} src={channel.logo} size="small" />
+                <div>
+                  <strong>{channel.name}</strong>
+                  <span>{channel.group}{current ? ` · ${current.title}` : ''}</span>
+                </div>
+              </div>
+              <div className="stage-topbar-actions">
+                <span className="live-badge"><span />DIRETTA</span>
+                <button className="icon-button" onClick={() => void toggleFullscreen()} aria-label="Esci da schermo intero" title="Esci (Esc)"><Minimize size={18} /></button>
+              </div>
+            </div>
+          )}
+
           {webFallbackUrl && (
             <div className="web-fallback-bar">
               <span><Globe2 size={14} />Contenuto web</span>
-              <button onClick={fullscreen} aria-label="Schermo intero"><Maximize size={17} /></button>
+              <button onClick={() => void toggleFullscreen()} aria-label="Schermo intero"><Maximize size={17} /></button>
             </div>
           )}
           {!webFallbackUrl && <div className="video-controls">
-            <button onClick={togglePlayback} aria-label={playing ? 'Pausa' : 'Play'}>{playing ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" />}</button>
-            <div className="transport-buttons"><button onClick={onPrevious} aria-label="Canale precedente"><SkipBack size={18} /></button><button onClick={onNext} aria-label="Canale successivo"><SkipForward size={18} /></button></div>
+            <button className="vc-play" onClick={togglePlayback} aria-label={playing ? 'Pausa' : 'Play'}>{playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}</button>
+            <div className="transport-buttons"><button onClick={onPrevious} aria-label="Canale precedente" title="Canale precedente (←)"><SkipBack size={18} /></button><button onClick={onNext} aria-label="Canale successivo" title="Canale successivo (→)"><SkipForward size={18} /></button></div>
             <div className="volume-control">
               <button onClick={() => setMuted((value) => !value)} aria-label={muted ? 'Riattiva audio' : 'Disattiva audio'}>{muted || volume === 0 ? <VolumeX size={19} /> : <Volume2 size={19} />}</button>
               <input aria-label="Volume" type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={(event) => { setVolume(Number(event.target.value)); setMuted(false) }} />
             </div>
             <span className="player-live-label"><span />LIVE</span>
+            {resolution && <span className="vc-badge">{resolution}</span>}
+            <div className="vc-spacer" />
             <div className="player-selectors">
               {subtitles.length > 0 && (
                 <select aria-label="Sottotitoli" value={subtitleIndex} onChange={(event) => changeSubtitle(Number(event.target.value))}>
@@ -674,8 +843,9 @@ export function Player({ channel, favorite, programmes, now, onToggleFavorite, o
               {levels.length > 1 && <select aria-label="Qualità video" value={currentLevel} onChange={(event) => changeQuality(Number(event.target.value))}><option value={-1}>Auto</option>{levels.map((level) => <option value={level.index} key={level.index}>{level.height ? `${level.height}p` : `${Math.round(level.bitrate / 1000)} kbps`}</option>)}</select>}
               {audioTracks.length > 1 && <select aria-label="Traccia audio" value={audioTrack} onChange={(event) => changeAudio(Number(event.target.value))}>{audioTracks.map((track, index) => <option value={index} key={index}>{track.name || track.lang || `Audio ${index + 1}`}</option>)}</select>}
             </div>
-            {document.pictureInPictureEnabled && <button onClick={() => void togglePip()} aria-label="Finestra flottante" title="Finestra flottante"><PictureInPicture2 size={18} /></button>}
-            <button onClick={fullscreen} aria-label={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'} title="Schermo intero">{isFullscreen ? <Minimize size={19} /> : <Maximize size={19} />}</button>
+            <button onClick={() => setAttempt((value) => value + 1)} aria-label="Ricarica flusso" title="Ricarica flusso (R)"><RotateCcw size={17} /></button>
+            {document.pictureInPictureEnabled && <button onClick={() => void togglePip()} aria-label="Finestra flottante" title="Finestra flottante (P)"><PictureInPicture2 size={18} /></button>}
+            <button onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'} title="Schermo intero (F)">{isFullscreen ? <Minimize size={19} /> : <Maximize size={19} />}</button>
           </div>}
         </div>
       </div>

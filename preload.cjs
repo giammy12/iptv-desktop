@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('iptv', {
   platform: 'desktop',
+  desktopShell: true,
   loadData: () => ipcRenderer.invoke('data:load'),
   saveData: (data) => ipcRenderer.invoke('data:save', data),
   loadProgress: () => ipcRenderer.invoke('progress:load'),
@@ -23,4 +24,9 @@ contextBridge.exposeInMainWorld('iptv', {
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   setWindowFullscreen: (value) => ipcRenderer.invoke('window:fullscreen', value),
+  onWindowFullscreenChange: (listener) => {
+    const handler = (_event, value) => listener(Boolean(value))
+    ipcRenderer.on('window:fullscreen-changed', handler)
+    return () => ipcRenderer.removeListener('window:fullscreen-changed', handler)
+  },
 })

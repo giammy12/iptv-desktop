@@ -179,6 +179,7 @@ export interface SettingsInfo extends AppSettings {
 
 export interface DesktopApi {
   platform?: 'desktop' | 'android' | 'ios'
+  desktopShell?: boolean
   nativePlayerOpen?: (options: NativePlayerOptions) => Promise<{
     ok: boolean
     error?: string
@@ -208,6 +209,7 @@ export interface DesktopApi {
   saveSettings: (settings: AppSettings) => Promise<SettingsInfo>
   openExternal: (url: string) => Promise<void>
   setWindowFullscreen: (value: boolean) => Promise<OkResult>
+  onWindowFullscreenChange?: (listener: (value: boolean) => void) => () => void
   pairingStart?: (port?: number) => Promise<PairingStartResult>
   pairingStop?: () => Promise<void>
   onPairingSubmit?: (listener: (data: { url: string; name: string }) => void) => () => void

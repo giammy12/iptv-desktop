@@ -858,7 +858,7 @@ export default function App() {
               <div className="library-heading-meta">{activeEpg ? <span className="epg-connected"><Check size={13} />EPG collegata</span> : <button onClick={() => setModal('epg')}><Plus size={13} />Collega EPG</button>}<span><LayoutList size={14} />Dirette</span></div>
             </div>
 
-            <div className="live-layout">
+            <div className={`live-layout ${data.channels.length === 0 ? 'live-layout--empty' : ''}`}>
               <Player
                 channel={selectedChannel}
                 favorite={selectedChannel ? favorites.has(selectedChannel.id) : false}
@@ -867,6 +867,8 @@ export default function App() {
                 onToggleFavorite={toggleFavorite}
                 onPrevious={() => moveChannel(-1)}
                 onNext={() => moveChannel(1)}
+                hasChannels={data.channels.length > 0}
+                onAddPlaylist={() => setModal('playlist')}
               />
               {data.channels.length > 0 && (
                 <ChannelShelf
@@ -878,11 +880,6 @@ export default function App() {
                   onSelect={(channel) => setSelectedChannelId(channel.id)}
                   onToggleFavorite={toggleFavorite}
                 />
-              )}
-              {data.channels.length === 0 && (
-                <button className="button button--primary live-import" onClick={() => setModal('playlist')}>
-                  <Plus size={17} />Importa la tua prima playlist
-                </button>
               )}
             </div>
           </main>

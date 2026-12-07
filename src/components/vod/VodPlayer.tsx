@@ -21,6 +21,7 @@ import { mediaTitle, mediaYear, movieDetails, posterUrl, seasonDetails, tvDetail
 import { episodeProgress, nextEpisode, progressKey, resumePosition } from '../../lib/progress'
 import { buildStreamUrl } from '../../lib/vixsrc'
 import { formatClock } from '../../lib/format'
+import { enterPlayerFullscreen, exitPlayerFullscreen, type FullscreenMode } from '../../lib/fullscreen'
 
 export interface VodProgressPayload {
   mediaType: MediaType
@@ -96,6 +97,9 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
   const [muted, setMuted] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>('none')
+  const [playbackRate, setPlaybackRate] = useState(1)
+  const [autoNextIn, setAutoNextIn] = useState<number | null>(null)
   const [levels, setLevels] = useState<QualityLevel[]>([])
   const [currentLevel, setCurrentLevel] = useState(-1)
   const [audioTracks, setAudioTracks] = useState<Array<{ name?: string; lang?: string }>>([])
@@ -468,10 +472,41 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
   }, [muted, volume])
 
   useEffect(() => {
-    const handler = () => setIsFullscreen(Boolean(document.fullscreenElement))
+    const handler = () => {
+      const active = Boolean(document.fullscreenElement)
+      setIsFullscreen(active)
+      setFullscreenMode((current) => (active ? 'element' : current === 'element' ? 'none' : current))
+      if (active) showControls()
+    }
     document.addEventListener('fullscreenchange', handler)
-    return () => document.removeEventListener('fullscreenchange', handler)
-  }, [])
+    document.addEventListener('webkitfullscreenchange', handler)
+    return () => {
+      document.removeEventListener('fullscreenchange', handler)
+      document.removeEventListener('webkitfullscreenchange', handler)
+    }
+  }, [showControls])
+
+  useEffect(() => {
+    const unsubscribe = window.iptv.onWindowFullscreenChange?.((value) => {
+      setIsFullscreen(value)
+      setFullscreenMode(value ? 'window' : 'none')
+      if (value) showControls()
+    })
+    return () => unsubscribe?.()
+  }, [showControls])
+
+  useEffect(() => {
+    if (!isFullscreen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [isFullscreen])
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = playbackRate
+  }, [playbackRate])
 
   useEffect(() => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current)
@@ -519,31 +554,31 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
     setCurrentTime(video.currentTime)
   }, [])
 
-  const toggleFullscreen = () => {
+  const toggleFullscreen = useCallback(async () => {
     const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
     if (platform === 'ios' && video?.webkitEnterFullscreen) {
       video.webkitEnterFullscreen()
       return
     }
-    const stage = stageRef.current
-    if (!stage) return
-    if (document.fullscreenElement) {
-      void document.exitFullscreen()
-      return
-    }
-    if (isFullscreen) {
-      void window.iptv.setWindowFullscreen(false)
+    if (document.fullscreenElement || fullscreenMode === 'element') {
+      await exitPlayerFullscreen(fullscreenMode)
+      setFullscreenMode('none')
       setIsFullscreen(false)
       return
     }
-    stage.requestFullscreen()
-      .then(() => setIsFullscreen(true))
-      .catch((error) => {
-        console.error('Fullscreen error', error)
-        void window.iptv.setWindowFullscreen(true)
-        setIsFullscreen(true)
-      })
-  }
+    if (fullscreenMode === 'window') {
+      await exitPlayerFullscreen('window')
+      setFullscreenMode('none')
+      setIsFullscreen(false)
+      return
+    }
+    const stage = stageRef.current
+    if (!stage) return
+    const mode = await enterPlayerFullscreen(stage)
+    setFullscreenMode(mode)
+    setIsFullscreen(true)
+    showControls()
+  }, [fullscreenMode, platform, showControls])
 
   const togglePip = async () => {
     const video = videoRef.current
@@ -588,19 +623,43 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
       const target = event.target as HTMLElement | null
       if (document.documentElement.classList.contains('tv')) return
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (event.code === 'Space') { event.preventDefault(); togglePlayback() }
-      else if (event.key === 'ArrowRight') { event.preventDefault(); seekBy(10) }
-      else if (event.key === 'ArrowLeft') { event.preventDefault(); seekBy(-10) }
-      else if (event.key === 'ArrowUp') { event.preventDefault(); setVolume((value) => Math.min(1, value + 0.05)) }
-      else if (event.key === 'ArrowDown') { event.preventDefault(); setVolume((value) => Math.max(0, value - 0.05)) }
-      else if (event.key.toLowerCase() === 'f') { event.preventDefault(); toggleFullscreen() }
-      else if (event.key.toLowerCase() === 'm') { event.preventDefault(); setMuted((value) => !value) }
+      if (event.key === 'Escape' && fullscreenMode === 'window') {
+        event.preventDefault()
+        void exitPlayerFullscreen('window')
+        setFullscreenMode('none')
+        setIsFullscreen(false)
+        return
+      }
+      if (event.code === 'Space') { event.preventDefault(); showControls(); togglePlayback() }
+      else if (event.key === 'ArrowRight') { event.preventDefault(); showControls(); seekBy(10) }
+      else if (event.key === 'ArrowLeft') { event.preventDefault(); showControls(); seekBy(-10) }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); showControls(); setVolume((value) => Math.min(1, value + 0.05)) }
+      else if (event.key === 'ArrowDown') { event.preventDefault(); showControls(); setVolume((value) => Math.max(0, value - 0.05)) }
+      else if (event.key.toLowerCase() === 'f') { event.preventDefault(); void toggleFullscreen() }
+      else if (event.key.toLowerCase() === 'm') { event.preventDefault(); showControls(); setMuted((value) => !value) }
+      else if (event.key.toLowerCase() === 'p') { event.preventDefault(); void togglePip() }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [seekBy, togglePlayback])
+  }, [fullscreenMode, seekBy, showControls, toggleFullscreen, togglePlayback])
 
   const upcoming = mediaType === 'tv' && episode ? nextEpisode(episodes, episode) : undefined
+
+  useEffect(() => {
+    if (autoNextIn === null || !upcoming || !season) return
+    if (autoNextIn <= 0) {
+      setAutoNextIn(null)
+      onPlayEpisode(season, upcoming)
+      return
+    }
+    const timer = window.setTimeout(() => setAutoNextIn((value) => (value === null ? null : value - 1)), 1000)
+    return () => window.clearTimeout(timer)
+  }, [autoNextIn, onPlayEpisode, season, upcoming])
+
+  useEffect(() => {
+    setAutoNextIn(null)
+  }, [episode, id, season])
+
   const fallbackUrl = buildStreamUrl({ mediaType, tmdbId: id, season, episode })
   const currentEpisodeProgress = mediaType === 'tv' && season && episode
     ? episodeProgress(progress, id, season, episode)
@@ -624,10 +683,12 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
       </header>
 
       <div
-        className={`vod-player-stage native-player ${isFullscreen ? 'is-fullscreen' : ''}`}
+        className={`vod-player-stage native-player ${isFullscreen ? 'is-fullscreen' : ''} ${fullscreenMode === 'window' ? 'is-window-fullscreen' : ''} ${controlsVisible ? 'controls-visible' : 'controls-hidden'}`}
         ref={stageRef}
-        onMouseMove={showControls}
-        onMouseLeave={() => { if (playing) setControlsVisible(false) }}
+        onDoubleClick={() => void toggleFullscreen()}
+        onPointerMove={() => showControls()}
+        onPointerDown={() => showControls()}
+        onPointerLeave={() => { if (playing) setControlsVisible(false) }}
       >
         {androidNative ? (
           <div className="native-launcher">
@@ -645,17 +706,39 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
             ref={videoRef}
             className="native-video"
             playsInline
-            onClick={togglePlayback}
-            onPlay={() => { setPlaying(true); setEnded(false); setBuffering(false); showControls() }}
+            onClick={() => { showControls(); togglePlayback() }}
+            onPlay={() => { setPlaying(true); setEnded(false); setBuffering(false); setAutoNextIn(null); showControls() }}
             onPause={() => { setPlaying(false); setControlsVisible(true); report(true) }}
             onWaiting={() => setBuffering(true)}
             onPlaying={() => { setPlaying(true); setBuffering(false); setError('') }}
-            onLoadedMetadata={() => setDuration(videoRef.current?.duration || 0)}
+            onLoadedMetadata={() => { setDuration(videoRef.current?.duration || 0); if (videoRef.current) videoRef.current.playbackRate = playbackRate }}
             onDurationChange={() => setDuration(videoRef.current?.duration || 0)}
             onTimeUpdate={() => { setCurrentTime(videoRef.current?.currentTime || 0); report(false) }}
             onSeeked={() => { setCurrentTime(videoRef.current?.currentTime || 0); report(true) }}
-            onEnded={() => { setPlaying(false); setEnded(true); setControlsVisible(true); report(true) }}
+            onEnded={() => {
+              setPlaying(false)
+              setEnded(true)
+              setControlsVisible(true)
+              report(true)
+              if (upcoming && season) setAutoNextIn(8)
+            }}
           />
+        )}
+
+        {isFullscreen && (
+          <div className="stage-topbar">
+            <div className="stage-channel">
+              {poster && <img className="stage-channel-poster" src={poster} alt="" />}
+              <div>
+                <strong>{playerLabel}</strong>
+                <span>{year ? `${year} · ` : ''}{playing ? 'In riproduzione' : 'In pausa'}</span>
+              </div>
+            </div>
+            <div className="stage-topbar-actions">
+              <button className="button button--ghost" onClick={onOpenDetail}><Info size={15} />Dettagli</button>
+              <button className="icon-button" onClick={() => void toggleFullscreen()} aria-label="Esci da schermo intero" title="Esci (Esc)"><Minimize size={18} /></button>
+            </div>
+          </div>
         )}
 
         {loading && !resolveError && !error && (
@@ -696,11 +779,19 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
             <Check size={28} />
             <strong>Riproduzione terminata</strong>
             {upcoming && season ? (
-              <button className="button button--primary" onClick={() => onPlayEpisode(season, upcoming)}>
-                <SkipForward size={16} />Prossimo episodio · E{String(upcoming).padStart(2, '0')}
-              </button>
+              <>
+                <button className="button button--primary" onClick={() => { setAutoNextIn(null); onPlayEpisode(season, upcoming) }}>
+                  <SkipForward size={16} />Prossimo episodio · E{String(upcoming).padStart(2, '0')}
+                </button>
+                {autoNextIn !== null && (
+                  <div className="native-next-countdown">
+                    <span>Prossimo episodio tra <strong>{autoNextIn}s</strong></span>
+                    <button onClick={() => setAutoNextIn(null)}>Annulla</button>
+                  </div>
+                )}
+              </>
             ) : (
-              <button className="button button--secondary" onClick={() => { const video = videoRef.current; if (!video) return; video.currentTime = 0; setEnded(false); void video.play().catch(() => {}) }}>
+              <button className="button button--secondary" onClick={() => { setAutoNextIn(null); const video = videoRef.current; if (!video) return; video.currentTime = 0; setEnded(false); void video.play().catch(() => {}) }}>
                 <RotateCcw size={16} />Rivedi
               </button>
             )}
@@ -771,9 +862,23 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
                     {levels.map((level) => <option value={level.index} key={level.index}>{level.height ? `${level.height}p` : `${Math.round(level.bitrate / 1000)} kbps`}</option>)}
                   </select>
                 )}
+                <select
+                  className="native-speed"
+                  aria-label="Velocità di riproduzione"
+                  value={playbackRate}
+                  onChange={(event) => {
+                    const rate = Number(event.target.value)
+                    setPlaybackRate(rate)
+                    if (videoRef.current) videoRef.current.playbackRate = rate
+                  }}
+                >
+                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                    <option value={rate} key={rate}>{rate === 1 ? '1×' : `${rate}×`}</option>
+                  ))}
+                </select>
               </div>
-              {document.pictureInPictureEnabled && <button onClick={() => void togglePip()} aria-label="Finestra flottante" title="Finestra flottante"><PictureInPicture2 size={19} /></button>}
-              <button onClick={toggleFullscreen} aria-label={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}>{isFullscreen ? <Minimize size={20} /> : <Maximize size={20} />}</button>
+              {document.pictureInPictureEnabled && <button onClick={() => void togglePip()} aria-label="Finestra flottante" title="Finestra flottante (P)"><PictureInPicture2 size={19} /></button>}
+              <button onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'} title="Schermo intero (F)">{isFullscreen ? <Minimize size={20} /> : <Maximize size={20} />}</button>
             </div>
           </div>
         )}
@@ -785,7 +890,7 @@ export function VodPlayer({ mediaType, id, season, episode, progress, onBack, on
         ) : (
           <span className="vod-provider-note"><Check size={14} />Posizione salvata automaticamente</span>
         )}
-        <span className="vod-provider-note"><Info size={14} />{androidNative ? 'Player nativo ExoPlayer · salvataggio automatico' : 'Spazio play/pausa · ← → 10 s · F schermo intero · M muto'}</span>
+        <span className="vod-provider-note"><Info size={14} />{androidNative ? 'Player nativo ExoPlayer · salvataggio automatico' : 'Spazio play/pausa · ← → 10 s · F schermo intero · M muto · P finestra flottante'}</span>
       </footer>
     </div>
   )

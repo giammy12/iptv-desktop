@@ -42,6 +42,11 @@ export function ChannelShelf({ channels, selectedId, favorites, programmesByChan
         {filtered.slice(0, visible).map((channel) => {
           const current = currentProgramme(programmesByChannel.get(epgKey(channel)), now)
           const isFavorite = favorites.has(channel.id)
+          const start = current ? Date.parse(current.start) : 0
+          const stop = current ? Date.parse(current.stop) : 0
+          const percent = current && stop > start
+            ? Math.min(100, Math.max(0, ((now - start) / (stop - start)) * 100))
+            : 0
           return (
             <article className={`channel-card ${selectedId === channel.id ? 'is-selected' : ''}`} key={channel.id}>
               <button className="channel-card-main" onClick={() => onSelect(channel)} title={channel.name}>
@@ -49,6 +54,7 @@ export function ChannelShelf({ channels, selectedId, favorites, programmesByChan
                 <span className="channel-card-copy">
                   <strong>{channel.name}</strong>
                   <small>{current ? current.title : channel.group}</small>
+                  {current && <span className="channel-card-progress" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>}
                 </span>
                 <Play className="channel-card-play" size={13} fill="currentColor" />
               </button>

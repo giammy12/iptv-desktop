@@ -12,6 +12,8 @@ App desktop per Windows e Linux che riproduce liste IPTV in formato **M3U/M3U8**
 - Supporto alle chiavi ClearKey estratte direttamente da `#KODIPROP license_type=clearkey` e `license_key`, incluse più coppie `keyId:key` e oggetti JSON con più chiavi.
 - Player Shaka per HLS, MPEG-DASH e canali DASH/HLS con ClearKey, più `mpegts.js` per i flussi MPEG-TS continui.
 - Play/pausa, volume, schermo intero, canale precedente/successivo, qualità e tracce audio.
+- **Interfaccia rinnovata**: tema “Aurora”, barra di navigazione a pillole, rail canali laterale, stato di avanzamento del programma e card con progresso EPG.
+- **Fullscreen cinematografico**: barra dei controlli e info canale che scompaiono dopo 3 secondi e ricompaiono al movimento del mouse, con cursore nascosto; scorciatoie `Spazio`, `←`/`→`, `↑`/`↓`, `M`, `P`, `F`, `R`.
 - Riconoscimento automatico di flussi HLS/DASH anche per URL senza estensione, seguendo i redirect e il `Content-Type` della risposta.
 - Estrazione automatica del flusso quando il canale punta a una pagina web.
 - Visualizzazione della pagina incorporata se non viene trovato un flusso diretto.
@@ -23,11 +25,12 @@ App desktop per Windows e Linux che riproduce liste IPTV in formato **M3U/M3U8**
 - **Sezione Film e Serie TV** con catalogo, poster, trame, cast, trailer e ricerca tramite **TMDB**.
 - **Riproduzione on demand** tramite provider esterno: l’URL viene costruito con il `tmdb_id` (`vixsrc.to/movie/{id}` e `vixsrc.to/tv/{id}/{stagione}/{episodio}`).
 - **Ripresa della visione automatica**: la posizione viene salvata ogni 10 secondi e a ogni pausa/seek, senza pulsanti manuali; alla riapertura il player riparte dal punto salvato.
+- **Player on demand completo**: velocità di riproduzione, qualità, audio, sottotitoli, picture-in-picture, schermo intero e countdown con annullamento per il passaggio automatico all’episodio successivo.
 - **Continua a guardare** con minutaggio, avanzamento, episodio corrente e passaggio all’episodio successivo al termine.
 - **Preferiti on demand** per film e serie, legati all’utente.
 - **Account locali** con registrazione e accesso: playlist, canali, EPG, preferiti, progressi e preferiti film/serie sono separati per ogni utente.
 - **Due aree separate**: IPTV (dirette) e On demand, con sidebar dedicata.
-- **Player IPTV**: sottotitoli da HLS/DASH e da `#EXTVLCOPT:sub-file`, picture-in-picture, schermo intero con controlli visibili, play/pausa con la barra spaziatrice.
+- **Player IPTV**: sottotitoli da HLS/DASH e da `#EXTVLCOPT:sub-file`, picture-in-picture, schermo intero con controlli che si nascondono e ricompaiono al mouse, play/pausa con la barra spaziatrice, ricarica rapida del flusso e badge della risoluzione.
 
 > Usa esclusivamente playlist, flussi e contenuti che hai il diritto di utilizzare. L'app non include contenuti, abbonamenti o liste IPTV. Il catalogo TMDB e il provider di riproduzione sono servizi di terze parti.
 
