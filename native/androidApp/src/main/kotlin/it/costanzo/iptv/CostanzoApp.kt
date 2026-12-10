@@ -1,9 +1,9 @@
-﻿package it.costanzo.iptv
+package it.costanzo.iptv
 
 import android.app.Application
 import it.costanzo.iptv.di.initKoin
 
-class MuseumApp : Application() {
+class CostanzoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         initKoin()
