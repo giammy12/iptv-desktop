@@ -21,12 +21,13 @@ jobs:
         run: |
           chmod +x ../gradlew
           xcodebuild -project iosApp.xcodeproj -target iosApp -configuration Release -sdk iphoneos \
-            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
-          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          SETTINGS=$(xcodebuild -project iosApp.xcodeproj -target iosApp -configuration Release -sdk iphoneos -showBuildSettings)
+          BUILD_DIR=$(echo "$SETTINGS" | grep ' BUILT_PRODUCTS_DIR =' | head -1 | cut -d= -f2- | xargs)
+          PRODUCT=$(echo "$SETTINGS" | grep ' FULL_PRODUCT_NAME =' | head -1 | cut -d= -f2- | xargs)
           mkdir -p out/Payload
-          cp -R "$APP" out/Payload/
+          cp -R "$BUILD_DIR/$PRODUCT" out/Payload/
           cd out && zip -r ../CostanzoIPTV-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:

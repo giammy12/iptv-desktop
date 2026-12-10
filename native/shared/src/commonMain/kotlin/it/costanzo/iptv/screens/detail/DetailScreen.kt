@@ -1,4 +1,4 @@
-﻿package it.costanzo.iptv.screens.detail
+package it.costanzo.iptv.screens.detail
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
@@ -37,16 +37,16 @@ import coil3.compose.AsyncImage
 import it.costanzo.iptv.data.MuseumObject
 import it.costanzo.iptv.screens.EmptyScreenContent
 import it.costanzo.iptv.screens.placeholderColor
-import kmp_app_template.shared.generated.resources.Res
-import kmp_app_template.shared.generated.resources.back
-import kmp_app_template.shared.generated.resources.label_artist
-import kmp_app_template.shared.generated.resources.label_credits
-import kmp_app_template.shared.generated.resources.label_date
-import kmp_app_template.shared.generated.resources.label_department
-import kmp_app_template.shared.generated.resources.label_dimensions
-import kmp_app_template.shared.generated.resources.label_medium
-import kmp_app_template.shared.generated.resources.label_repository
-import kmp_app_template.shared.generated.resources.label_title
+import it.costanzo.iptv.shared.generated.resources.Res
+import it.costanzo.iptv.shared.generated.resources.back
+import it.costanzo.iptv.shared.generated.resources.label_artist
+import it.costanzo.iptv.shared.generated.resources.label_credits
+import it.costanzo.iptv.shared.generated.resources.label_date
+import it.costanzo.iptv.shared.generated.resources.label_department
+import it.costanzo.iptv.shared.generated.resources.label_dimensions
+import it.costanzo.iptv.shared.generated.resources.label_medium
+import it.costanzo.iptv.shared.generated.resources.label_repository
+import it.costanzo.iptv.shared.generated.resources.label_title
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 

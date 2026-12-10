@@ -86,3 +86,8 @@ kotlin {
 dependencies {
     androidRuntimeClasspath(libs.compose.uiTooling)
 }
+
+compose.resources {
+    publicResClass = true
+    packageOfResClass = "it.costanzo.iptv.shared.generated.resources"
+}
