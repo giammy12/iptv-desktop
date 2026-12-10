@@ -75,24 +75,41 @@ import coil3.compose.AsyncImage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.json.Json
+import it.costanzo.iptv.epg.buildEpgIndex
 import it.costanzo.iptv.epg.currentProgramme
 import it.costanzo.iptv.epg.gunzipIfNeeded
 import it.costanzo.iptv.epg.parseXmltv
 import it.costanzo.iptv.epg.programmesFor
+import it.costanzo.iptv.epg.readEpgCache
+import it.costanzo.iptv.epg.writeEpgCache
 import it.costanzo.iptv.m3u.parseM3u
-import it.costanzo.iptv.m3u.parseM3uEpgUrl
+import it.costanzo.iptv.m3u.parseM3uEpgUrls
 import it.costanzo.iptv.model.Channel
+import it.costanzo.iptv.model.MediaCard
+import it.costanzo.iptv.model.MediaType
 import it.costanzo.iptv.model.Programme
 import it.costanzo.iptv.player.NativeVideoPlayer
+import it.costanzo.iptv.player.VodStream
+import it.costanzo.iptv.player.resolveVodStream
+import it.costanzo.iptv.tmdb.Genre
+import it.costanzo.iptv.tmdb.TmdbClient
+import it.costanzo.iptv.util.PlatformBackHandler
 import it.costanzo.iptv.util.nowMillis
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 
 private val Ink = Color(0xFF05070C)
 private val Panel = Color(0xFF0B101B)
@@ -160,6 +177,26 @@ private fun groupPriority(name: String): Int {
 
 private fun tabLabel(tab: Tab): String = NAV_ITEMS.firstOrNull { it.tab == tab }?.label ?: tab.name
 
+private data class VodPlayback(val title: String, val stream: VodStream, val poster: String?)
+
+private fun mixMedia(movies: List<MediaCard>, series: List<MediaCard>, limit: Int): List<MediaCard> {
+    val mixed = mutableListOf<MediaCard>()
+    var index = 0
+    while (mixed.size < limit && (index < movies.size || index < series.size)) {
+        movies.getOrNull(index)?.let { mixed.add(it) }
+        series.getOrNull(index)?.let { mixed.add(it) }
+        index++
+    }
+    return mixed
+}
+
+private fun timeLabel(epoch: Long): String {
+    val local = Instant.fromEpochMilliseconds(epoch).toLocalDateTime(TimeZone.currentSystemDefault())
+    return "${local.hour.toString().padStart(2, '0')}:${local.minute.toString().padStart(2, '0')}"
+}
+
+private fun ratingLabel(value: Double): String = ((value * 10).toInt() / 10.0).toString().replace('.', ',')
+
 @Composable
 fun App(
     initialUrl: String? = null,
@@ -169,25 +206,51 @@ fun App(
 ) {
     MaterialTheme(colorScheme = CostanzoColors) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
-            val client = remember { HttpClient { install(HttpTimeout) { requestTimeoutMillis = 30_000 } } }
+            val client = remember {
+                HttpClient {
+                    install(HttpTimeout) { requestTimeoutMillis = 15_000; connectTimeoutMillis = 8_000 }
+                    install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+                }
+            }
             DisposableEffect(Unit) { onDispose { client.close() } }
 
             var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
             var epg by remember { mutableStateOf<Map<String, List<Programme>>>(emptyMap()) }
             var favorites by remember { mutableStateOf(initialFavorites) }
-            var loading by remember { mutableStateOf(false) }
+            var loading by remember { mutableStateOf(!initialUrl.isNullOrBlank()) }
             var error by remember { mutableStateOf("") }
             var selected by remember { mutableStateOf<Channel?>(null) }
             var tab by remember { mutableStateOf(Tab.HOME) }
             var group by remember { mutableStateOf(ALL_GROUP) }
             var now by remember { mutableStateOf(nowMillis()) }
+            var mediaDetail by remember { mutableStateOf<MediaCard?>(null) }
+            var playback by remember { mutableStateOf<VodPlayback?>(null) }
+            var resolving by remember { mutableStateOf(false) }
+            var playbackError by remember { mutableStateOf("") }
+            var movies by remember { mutableStateOf<List<MediaCard>>(emptyList()) }
+            var series by remember { mutableStateOf<List<MediaCard>>(emptyList()) }
+            var movieGenres by remember { mutableStateOf<List<Genre>>(emptyList()) }
+            var seriesGenres by remember { mutableStateOf<List<Genre>>(emptyList()) }
+            var vodLoading by remember { mutableStateOf(true) }
             val scope = rememberCoroutineScope()
+            val tmdb = remember { TmdbClient(client) }
 
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(30_000)
                     now = nowMillis()
                 }
+            }
+
+            LaunchedEffect(Unit) {
+                vodLoading = true
+                coroutineScope {
+                    launch { runCatching { tmdb.popular(MediaType.MOVIE) }.onSuccess { movies = it } }
+                    launch { runCatching { tmdb.popular(MediaType.TV) }.onSuccess { series = it } }
+                    launch { runCatching { tmdb.genres(MediaType.MOVIE) }.onSuccess { movieGenres = it } }
+                    launch { runCatching { tmdb.genres(MediaType.TV) }.onSuccess { seriesGenres = it } }
+                }
+                vodLoading = false
             }
 
             fun toggleFavorite(id: String) {
@@ -211,14 +274,32 @@ fun App(
                         group = ALL_GROUP
                         onPlaylistLoaded(url.trim())
 
-                        val epgUrl = parseM3uEpgUrl(text)
-                        if (epgUrl != null) {
+                        val epgUrls = parseM3uEpgUrls(text)
+                        if (epgUrls.isNotEmpty()) {
                             scope.launch {
-                                runCatching {
-                                    val bytes = client.get(epgUrl) { header(HttpHeaders.UserAgent, USER_AGENT) }.body<ByteArray>()
-                                    val xml = gunzipIfNeeded(bytes).decodeToString()
-                                    withContext(Dispatchers.Default) { parseXmltv(xml) }
-                                }.onSuccess { epg = it }
+                                runCatching { readEpgCache() }.getOrNull()?.let { cached ->
+                                    val parsed = withContext(Dispatchers.Default) { parseXmltv(cached) }
+                                    if (epg.isEmpty()) epg = parsed
+                                }
+                                var cachePayload: String? = null
+                                val merged = mutableMapOf<String, List<Programme>>()
+                                for (source in epgUrls) {
+                                    runCatching {
+                                        val bytes = client.get(source) { header(HttpHeaders.UserAgent, USER_AGENT) }.body<ByteArray>()
+                                        val xml = gunzipIfNeeded(bytes).decodeToString()
+                                        if (cachePayload == null) cachePayload = xml
+                                        withContext(Dispatchers.Default) { parseXmltv(xml) }
+                                    }.onSuccess { part ->
+                                        part.forEach { (id, list) ->
+                                            merged[id] = (merged[id].orEmpty() + list)
+                                                .distinctBy { it.start to it.title }
+                                                .sortedBy(Programme::start)
+                                        }
+                                        println("EPG ok $source: ${part.size} canali")
+                                    }.onFailure { println("EPG errore $source: ${it.message}") }
+                                }
+                                if (merged.isNotEmpty()) epg = merged
+                                cachePayload?.let { xml -> runCatching { writeEpgCache(xml) } }
                             }
                         }
                     } catch (reason: Exception) {
@@ -230,13 +311,51 @@ fun App(
             }
 
             LaunchedEffect(initialUrl) {
-                if (!initialUrl.isNullOrBlank() && channels.isEmpty() && !loading) load(initialUrl)
+                if (!initialUrl.isNullOrBlank() && channels.isEmpty()) load(initialUrl)
             }
 
-            val currentFor: (Channel) -> Programme? = { channel -> currentProgramme(programmesFor(channel, epg), now) }
+            val epgIndex = remember(epg) { buildEpgIndex(epg) }
+            val currentFor: (Channel) -> Programme? = { channel -> currentProgramme(programmesFor(channel, epgIndex), now) }
+
+            val openMedia: (MediaCard) -> Unit = {
+                mediaDetail = it
+                playbackError = ""
+            }
+
+            PlatformBackHandler(enabled = playback != null || selected != null || mediaDetail != null) {
+                when {
+                    playback != null -> playback = null
+                    selected != null -> selected = null
+                    else -> {
+                        mediaDetail = null
+                        playbackError = ""
+                    }
+                }
+            }
 
             when {
+                playback != null -> VodPlayerScreen(playback!!) { playback = null }
                 selected != null -> PlayerScreen(selected!!, currentFor(selected!!), onClose = { selected = null })
+                mediaDetail != null -> MediaDetailScreen(
+                    media = mediaDetail!!,
+                    resolving = resolving,
+                    error = playbackError,
+                    onClose = { mediaDetail = null; playbackError = "" },
+                    onPlay = { media ->
+                        scope.launch {
+                            resolving = true
+                            playbackError = ""
+                            val stream = runCatching { resolveVodStream(media.mediaType, media.id) }.getOrNull()
+                            resolving = false
+                            if (stream != null && mediaDetail?.id == media.id) {
+                                playback = VodPlayback(media.title, stream, media.poster)
+                            } else if (stream == null && mediaDetail?.id == media.id) {
+                                playbackError = "Stream non disponibile per questo titolo. Riprova tra poco."
+                            }
+                        }
+                    },
+                )
+                channels.isEmpty() && loading -> LoadingScreen()
                 channels.isEmpty() -> ImportScreen(initialUrl.orEmpty(), loading, error, ::load)
                 else -> MainShell(
                     channels = channels,
@@ -244,6 +363,13 @@ fun App(
                     tab = tab,
                     group = group,
                     currentFor = currentFor,
+                    movies = movies,
+                    series = series,
+                    movieGenres = movieGenres,
+                    seriesGenres = seriesGenres,
+                    vodLoading = vodLoading,
+                    tmdb = tmdb,
+                    onOpenMedia = openMedia,
                     onTab = { tab = it },
                     onGroup = { group = it },
                     onPlay = { selected = it },
@@ -262,6 +388,13 @@ private fun MainShell(
     tab: Tab,
     group: String,
     currentFor: (Channel) -> Programme?,
+    movies: List<MediaCard>,
+    series: List<MediaCard>,
+    movieGenres: List<Genre>,
+    seriesGenres: List<Genre>,
+    vodLoading: Boolean,
+    tmdb: TmdbClient,
+    onOpenMedia: (MediaCard) -> Unit,
     onTab: (Tab) -> Unit,
     onGroup: (String) -> Unit,
     onPlay: (Channel) -> Unit,
@@ -275,15 +408,43 @@ private fun MainShell(
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 if (!wide) MobileNav(tab, onTab)
                 when (tab) {
-                    Tab.HOME -> HomeContent(channels, favorites, currentFor, onPlay, onFavorite) {
+                    Tab.HOME -> HomeContent(
+                        channels = channels,
+                        favorites = favorites,
+                        currentFor = currentFor,
+                        movies = movies,
+                        series = series,
+                        onPlay = onPlay,
+                        onFavorite = onFavorite,
+                        onOpenMedia = onOpenMedia,
+                        onChangeList = onChangeList,
+                    ) {
                         onGroup(ALL_GROUP)
                         onTab(Tab.LIVE)
                     }
                     Tab.LIVE -> LiveContent(channels, favorites, group, currentFor, onPlay, onFavorite, onGroup)
+                    Tab.MOVIES -> CatalogContent(
+                        title = "Film",
+                        eyebrow = "CINEMA A CASA",
+                        type = MediaType.MOVIE,
+                        tmdb = tmdb,
+                        initial = movies,
+                        genres = movieGenres,
+                        loading = vodLoading,
+                        onOpen = onOpenMedia,
+                    )
+                    Tab.SERIES -> CatalogContent(
+                        title = "Serie TV",
+                        eyebrow = "MARATONE",
+                        type = MediaType.TV,
+                        tmdb = tmdb,
+                        initial = series,
+                        genres = seriesGenres,
+                        loading = vodLoading,
+                        onOpen = onOpenMedia,
+                    )
                     Tab.SEARCH -> SearchContent(channels, favorites, currentFor, onPlay, onFavorite)
                     Tab.LIST -> FavoritesContent(channels, favorites, currentFor, onPlay, onFavorite)
-                    Tab.MOVIES -> ComingSoon("Film", Icons.Default.Movie)
-                    Tab.SERIES -> ComingSoon("Serie TV", Icons.Default.Tv)
                 }
             }
         }
@@ -293,20 +454,18 @@ private fun MainShell(
 @Composable
 private fun Rail(tab: Tab, onTab: (Tab) -> Unit, onChangeList: () -> Unit) {
     Column(
-        Modifier.width(104.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Panel, Ink))).padding(10.dp),
+        Modifier.width(100.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Panel, Ink))).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(Blue, Teal))).padding(11.dp),
+            Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
+                .background(Brush.linearGradient(listOf(Blue, Teal))).padding(10.dp),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF04101F)) }
-        Text("IPTV", color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp))
+        Text("IPTV", color = TextMain, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp, modifier = Modifier.padding(top = 5.dp, bottom = 10.dp))
         NAV_ITEMS.forEach { item ->
             RailItem(item, tab == item.tab) { onTab(item.tab) }
         }
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = onChangeList) { Text("Cambia lista", fontSize = 9.sp, color = TextMuted) }
     }
 }
 
@@ -314,6 +473,7 @@ private fun Rail(tab: Tab, onTab: (Tab) -> Unit, onChangeList: () -> Unit) {
 private fun RailItem(item: NavItem, active: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.03f else 1f, label = "railFocus")
     val background = when {
         focused -> Color.White
         active -> Panel2
@@ -325,20 +485,24 @@ private fun RailItem(item: NavItem, active: Boolean, onClick: () -> Unit) {
         else -> TextMuted
     }
     Box(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(13.dp))
+        Modifier.fillMaxWidth().padding(vertical = 2.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
             .background(background)
-            .border(1.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(13.dp))
+            .border(1.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 9.dp),
+            .padding(vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-            Text(item.label, color = tint, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            Text(item.label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         if (active && !focused) {
-            Box(Modifier.align(Alignment.CenterStart).width(3.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(Teal))
+            Box(
+                Modifier.align(Alignment.CenterStart).padding(start = 4.dp)
+                    .width(3.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(Teal),
+            )
         }
     }
 }
@@ -392,23 +556,28 @@ private fun HomeContent(
     channels: List<Channel>,
     favorites: Set<String>,
     currentFor: (Channel) -> Programme?,
+    movies: List<MediaCard>,
+    series: List<MediaCard>,
     onPlay: (Channel) -> Unit,
     onFavorite: (String) -> Unit,
+    onOpenMedia: (MediaCard) -> Unit,
+    onChangeList: () -> Unit,
     onSeeAll: () -> Unit,
 ) {
     val featured = channels.firstOrNull { it.isEvent() && currentFor(it) != null }
         ?: channels.firstOrNull { groupPriority(it.group) <= 1 && currentFor(it) != null }
         ?: channels.firstOrNull()
-    val liveNow = channels.filter { currentFor(it) != null }.take(18)
-    val shelves = channels.groupBy { it.group }.entries
-        .sortedWith(compareBy({ groupPriority(it.key) }, { it.key.lowercase() }))
-        .take(9)
+    val liveNow = channels.filter { currentFor(it) != null }.take(8)
+    val mixed = mixMedia(movies, series, 16)
+    val heroFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(400); runCatching { heroFocus.requestFocus() } }
     LazyColumn(Modifier.fillMaxSize()) {
-        item { Hero(featured, featured?.let(currentFor), featured != null && featured.id in favorites, onPlay, onFavorite, onSeeAll) }
+        item { Hero(featured, featured?.let(currentFor), featured != null && featured.id in favorites, onPlay, onFavorite, onChangeList, onSeeAll, heroFocus) }
         if (liveNow.isNotEmpty()) item { Shelf("In onda ora", liveNow, favorites, currentFor, onPlay, onFavorite) }
-        shelves.forEach { (name, list) ->
-            item { Shelf(name, list.take(20), favorites, currentFor, onPlay, onFavorite) }
-        }
+        if (mixed.isNotEmpty()) item { MediaShelf("Film e Serie", mixed, onOpenMedia) }
+        if (movies.isNotEmpty()) item { MediaShelf("Film del momento", movies.take(16), onOpenMedia) }
+        if (series.isNotEmpty()) item { MediaShelf("Serie del momento", series.take(16), onOpenMedia) }
+        item { Shelf("Tutte le dirette", channels.take(18), favorites, currentFor, onPlay, onFavorite) }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }
@@ -420,10 +589,10 @@ private fun Hero(
     favorite: Boolean,
     onPlay: (Channel) -> Unit,
     onFavorite: (String) -> Unit,
+    onChangeList: () -> Unit,
     onSeeAll: () -> Unit,
+    focus: FocusRequester,
 ) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(80); runCatching { focus.requestFocus() } }
     Box(
         Modifier.fillMaxWidth().height(360.dp).background(
             Brush.linearGradient(listOf(Color(0xFF13213E), Color(0xFF0A0E17), Ink)),
@@ -454,7 +623,13 @@ private fun Hero(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(current?.title ?: "Scegli un canale per iniziare", color = Color(0xFFD4DDF0), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                current?.title ?: channel?.let { "Diretta · ${it.group}" } ?: "Scegli un canale per iniziare",
+                color = Color(0xFFD4DDF0),
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (channel != null) {
@@ -462,6 +637,7 @@ private fun Hero(
                     PillButton(if (favorite) "In lista" else "La mia lista", icon = Icons.Default.Star) { onFavorite(channel.id) }
                 }
                 TextButton(onClick = onSeeAll) { Text("Tutte le dirette", color = TextMuted) }
+                TextButton(onClick = onChangeList) { Text("Cambia lista", color = TextMuted) }
             }
         }
     }
@@ -498,6 +674,94 @@ private fun Shelf(
                     modifier = Modifier.width(228.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MediaShelf(title: String, items: List<MediaCard>, onOpen: (MediaCard) -> Unit) {
+    if (items.isEmpty()) return
+    Column(Modifier.padding(top = 14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 26.dp), verticalAlignment = Alignment.Bottom) {
+            Text(title, color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            Text("${items.size} titoli", color = TextMuted, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            lazyItems(items) { media ->
+                MediaPosterTile(media, Modifier.width(148.dp)) { onOpen(media) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaPosterTile(media: MediaCard, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "posterFocus")
+    Box(
+        modifier
+            .aspectRatio(2f / 3f)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
+            .background(Panel2)
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Line, RoundedCornerShape(12.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+    ) {
+        if (media.poster != null) {
+            AsyncImage(
+                model = media.poster,
+                contentDescription = media.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Text(
+                media.title.take(2).uppercase(),
+                color = Color(0xFF3A4A6A),
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x33000000), Color(0xF2070A12)))))
+        Box(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().height(84.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF5070A12)))),
+        )
+        media.rating?.let { rating ->
+            Row(
+                Modifier.align(Alignment.TopStart).padding(7.dp)
+                    .clip(RoundedCornerShape(6.dp)).background(Color(0xCC070A12)).padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Star, null, tint = Gold, modifier = Modifier.size(10.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(ratingLabel(rating), color = TextMain, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text(
+            if (media.mediaType == MediaType.MOVIE) "FILM" else "SERIE",
+            color = Color(0xFF04101F),
+            fontSize = 7.5.sp,
+            fontWeight = FontWeight.Black,
+            modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
+                .clip(RoundedCornerShape(5.dp)).background(Teal).padding(horizontal = 5.dp, vertical = 2.dp),
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(9.dp)) {
+            Text(media.title, color = TextMain, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            media.year?.let { Text(it, color = Color(0xFF9FAECB), fontSize = 9.5.sp) }
+        }
+        if (focused) {
+            Box(
+                Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color(0xE6FFFFFF)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF04101F)) }
         }
     }
 }
@@ -681,15 +945,195 @@ private fun FavoritesContent(
 }
 
 @Composable
-private fun ComingSoon(title: String, icon: ImageVector) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                Modifier.size(76.dp).clip(RoundedCornerShape(22.dp)).background(Panel2),
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, tint = Blue, modifier = Modifier.size(34.dp)) }
-            Text(title, color = TextMain, fontSize = 30.sp, fontWeight = FontWeight.Black)
-            Text("Il catalogo on demand arriva nella prossima build.", color = TextMuted, fontSize = 13.sp)
+private fun CatalogContent(
+    title: String,
+    eyebrow: String,
+    type: MediaType,
+    tmdb: TmdbClient,
+    initial: List<MediaCard>,
+    genres: List<Genre>,
+    loading: Boolean,
+    onOpen: (MediaCard) -> Unit,
+) {
+    var selectedGenre by remember(type) { mutableStateOf<Int?>(null) }
+    var items by remember(type) { mutableStateOf(initial) }
+    var busy by remember(type) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(initial) { if (initial.isNotEmpty()) items = initial }
+
+    fun selectGenre(id: Int?) {
+        selectedGenre = id
+        busy = true
+        scope.launch {
+            val result = runCatching {
+                if (id == null) tmdb.popular(type) else tmdb.discover(type, id)
+            }.getOrNull()
+            if (!result.isNullOrEmpty()) items = result
+            busy = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 20.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Column {
+                Text(eyebrow, color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.6.sp)
+                Text(title, color = TextMain, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                Text("${items.size} titoli · filtra per genere", color = TextMuted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            if (busy) Text("Aggiorno…", color = Teal, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                Focusable(Modifier, RoundedCornerShape(999.dp), selectedGenre == null, { selectGenre(null) }) {
+                    Text("Tutti", Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            lazyItems(genres) { genre ->
+                Focusable(Modifier, RoundedCornerShape(999.dp), selectedGenre == genre.id, { selectGenre(genre.id) }) {
+                    Text(genre.name, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        when {
+            (loading || busy) && items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Teal)
+            }
+            items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Nessun titolo disponibile.", color = TextMuted)
+            }
+            else -> LazyVerticalGrid(
+                columns = GridCells.Adaptive(150.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(22.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                gridItems(items) { media -> MediaPosterTile(media) { onOpen(media) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaDetailScreen(
+    media: MediaCard,
+    resolving: Boolean,
+    error: String,
+    onClose: () -> Unit,
+    onPlay: (MediaCard) -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(media.id) { delay(300); runCatching { focus.requestFocus() } }
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        if (media.backdrop != null) {
+            AsyncImage(
+                model = media.backdrop,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alpha = 0.4f,
+            )
+        }
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF005070C), Color(0xCC05070C), Color(0xF005070C)))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x9905070C), Ink))))
+        Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 32.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onClose) { Text("‹ Indietro", color = TextMain) }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (media.mediaType == MediaType.MOVIE) "FILM" else "SERIE TV",
+                    color = Teal,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.4.sp,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (media.poster != null) {
+                    AsyncImage(
+                        model = media.poster,
+                        contentDescription = media.title,
+                        modifier = Modifier.width(190.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)),
+                        contentScale = ContentScale.Crop,
+                    )
+                    Spacer(Modifier.width(26.dp))
+                }
+                Column(Modifier.widthIn(max = 760.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        media.year?.let {
+                            Text(it, color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        media.rating?.let {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Star, null, tint = Gold, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(ratingLabel(it), color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(media.title, color = TextMain, fontSize = 44.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        media.overview ?: "Sinossi non disponibile per questo titolo.",
+                        color = Color(0xFFCBD6EA),
+                        fontSize = 14.sp,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GradientButton(if (resolving) "Preparo lo stream…" else "Guarda ora", Modifier.focusRequester(focus)) {
+                            if (!resolving) onPlay(media)
+                        }
+                        TextButton(onClick = onClose) { Text("Chiudi", color = TextMuted) }
+                    }
+                    if (error.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(error, color = Color(0xFFFF8A8A), fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VodPlayerScreen(playback: VodPlayback, onClose: () -> Unit) {
+    val channel = remember(playback) {
+        Channel(
+            id = "vod",
+            name = playback.title,
+            url = playback.stream.url,
+            group = "VOD",
+            logo = playback.poster,
+            userAgent = USER_AGENT,
+            referrer = playback.stream.referrer,
+            forceHls = true,
+        )
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        NativeVideoPlayer(channel, Modifier.fillMaxSize())
+        Box(
+            Modifier.fillMaxWidth().height(170.dp)
+                .background(Brush.verticalGradient(listOf(Color(0xE605070C), Color(0x6605070C), Color.Transparent))),
+        ) {
+            Row(Modifier.padding(horizontal = 24.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(playback.title, color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text("Chiudi") }
+            }
         }
     }
 }
@@ -711,7 +1155,7 @@ private fun ChannelTile(
             .aspectRatio(16f / 9f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(14.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF182233), Color(0xFF090C13))))
+            .background(Brush.linearGradient(listOf(Color(0xFF162033), Color(0xFF070A12))))
             .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Line, RoundedCornerShape(14.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
@@ -719,7 +1163,7 @@ private fun ChannelTile(
             AsyncImage(
                 model = channel.logo,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize().padding(22.dp),
+                modifier = Modifier.fillMaxSize().padding(start = 26.dp, end = 26.dp, top = 14.dp, bottom = 48.dp),
                 contentScale = ContentScale.Fit,
             )
         } else {
@@ -731,18 +1175,36 @@ private fun ChannelTile(
                 modifier = Modifier.align(Alignment.Center),
             )
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x22000000), Color(0xDD090C13)))))
+        Box(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().height(72.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE605070C), Color(0xFF05070C)))),
+        )
         Row(Modifier.align(Alignment.TopStart).padding(8.dp)) { LiveBadge() }
         IconButton(onClick = onFavorite, modifier = Modifier.align(Alignment.TopEnd).size(32.dp)) {
             Icon(Icons.Default.Star, null, tint = if (favorite) Gold else Color(0x99FFFFFF), modifier = Modifier.size(17.dp))
         }
-        Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
-            Text(channel.name, color = TextMain, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(current?.title ?: channel.group, color = Color(0xFFB5C3DE), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 9.dp)) {
+            Text(channel.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                current?.title ?: channel.group,
+                color = Color(0xFFD3DDF0),
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (current != null) {
+                Text("${timeLabel(current.start)} · ${timeLabel(current.stop)}", color = Color(0xFF93A4C4), fontSize = 9.sp)
+            }
+        }
+        current?.let {
+            val progress = if (it.stop > it.start) ((nowMillis() - it.start).toFloat() / (it.stop - it.start)).coerceIn(0f, 1f) else 0f
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x33FFFFFF))) {
+                Box(Modifier.fillMaxWidth(progress).height(3.dp).background(Brush.horizontalGradient(listOf(Blue, Teal))))
+            }
         }
         if (focused) {
             Box(
-                Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color(0xCCFFFFFF)),
+                Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color(0xE6FFFFFF)),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF04101F)) }
         }
@@ -765,10 +1227,12 @@ private fun LiveBadge() {
 private fun GradientButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "buttonFocus")
     Row(
-        modifier.clip(RoundedCornerShape(999.dp))
+        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(999.dp))
             .background(Brush.linearGradient(listOf(Blue, Teal)))
-            .border(if (focused) 2.dp else 0.dp, Color.White, RoundedCornerShape(999.dp))
+            .border(if (focused) 3.dp else 0.dp, Color.White, RoundedCornerShape(999.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -815,6 +1279,22 @@ private fun Focusable(
 }
 
 @Composable
+private fun LoadingScreen() {
+    Box(
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF101B31), Ink))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("COSTANZO", color = Blue, fontSize = 52.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+            Text("IPTV", color = Teal, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 9.sp)
+            Spacer(Modifier.height(10.dp))
+            CircularProgressIndicator(color = Teal, strokeWidth = 3.dp)
+            Text("Carico la tua lista…", color = TextMuted, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
 private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, onLoad: (String) -> Unit) {
     var url by remember { mutableStateOf(initialUrl) }
     val focus = remember { FocusRequester() }
@@ -851,15 +1331,18 @@ private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, on
 private fun PlayerScreen(channel: Channel, current: Programme?, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         NativeVideoPlayer(channel, Modifier.fillMaxSize())
-        Column(
-            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xDD000000), Color.Transparent))).padding(18.dp),
+        Box(
+            Modifier.fillMaxWidth().height(170.dp)
+                .background(Brush.verticalGradient(listOf(Color(0xE605070C), Color(0x6605070C), Color.Transparent))),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(channel.name, color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("Chiudi") }
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(channel.name, color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onClose) { Text("Chiudi") }
+                }
+                current?.let { Text(it.title, color = Color(0xFFD6E0F2), fontSize = 13.sp) }
             }
-            current?.let { Text(it.title, color = TextMuted, fontSize = 13.sp) }
         }
     }
 }

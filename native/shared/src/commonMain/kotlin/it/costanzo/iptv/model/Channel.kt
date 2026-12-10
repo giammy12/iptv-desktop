@@ -9,4 +9,7 @@ data class Channel(
     val tvgId: String? = null,
     val userAgent: String? = null,
     val referrer: String? = null,
+    val licenseType: String? = null,
+    val licenseKey: String? = null,
+    val forceHls: Boolean = false,
 )

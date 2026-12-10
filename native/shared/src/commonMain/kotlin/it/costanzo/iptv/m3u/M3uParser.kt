@@ -29,14 +29,22 @@ private fun resolve(base: String?, value: String): String {
 
 private fun optionHeaders(options: Map<String, String>): Map<String, String> {
     val headers = mutableMapOf<String, String>()
+    fun put(name: String, value: String) {
+        val key = when (name.trim().lowercase()) {
+            "user-agent" -> "User-Agent"
+            "referer", "referrer" -> "Referer"
+            else -> name.trim()
+        }
+        headers[key] = value
+    }
     fun add(value: String?) {
         value?.split('|', '&')?.forEach { part ->
             val index = part.indexOf('=')
-            if (index > 0) headers[part.substring(0, index).trim()] = part.substring(index + 1).trim()
+            if (index > 0) put(part.substring(0, index), part.substring(index + 1).trim())
         }
     }
-    options["http-user-agent"]?.let { headers["User-Agent"] = it }
-    (options["http-referrer"] ?: options["http-referer"])?.let { headers["Referer"] = it }
+    options["http-user-agent"]?.let { put("User-Agent", it) }
+    (options["http-referrer"] ?: options["http-referer"])?.let { put("Referer", it) }
     add(options["kodi.inputstream.adaptive.stream_headers"])
     add(options["kodi.inputstream.adaptive.manifest_headers"])
     return headers
@@ -68,6 +76,8 @@ fun parseM3u(content: String, baseUrl: String? = null): List<Channel> {
             tvgId = info["tvg-id"],
             userAgent = headers["User-Agent"],
             referrer = headers["Referer"],
+            licenseType = options["kodi.inputstream.adaptive.license_type"],
+            licenseKey = options["kodi.inputstream.adaptive.license_key"],
         )
     }
 
@@ -78,7 +88,6 @@ fun parseM3u(content: String, baseUrl: String? = null): List<Channel> {
                 val separator = firstCommaOutsideQuotes(line)
                 info = attributes(line)
                 name = if (separator >= 0) line.substring(separator + 1).trim() else ""
-                options = mutableMapOf()
             }
             line.startsWith("#EXTGRP:", ignoreCase = true) -> group = line.substringAfter(':').trim()
             line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
@@ -104,9 +113,14 @@ fun parseM3u(content: String, baseUrl: String? = null): List<Channel> {
     return channels
 }
 
-fun parseM3uEpgUrl(content: String): String? {
-    val first = content.removePrefix("\uFEFF").lineSequence().firstOrNull() ?: return null
-    if (!first.startsWith("#EXTM3U", ignoreCase = true)) return null
-    val match = Regex("""(?:x-tvg-url|url-tvg)\s*=\s*(?:"([^"]+)"|'([^']+)')""", RegexOption.IGNORE_CASE).find(first) ?: return null
-    return (match.groupValues[1].ifEmpty { match.groupValues[2] }).split(',').firstOrNull()?.trim()?.takeIf { it.startsWith("http") }
+fun parseM3uEpgUrl(content: String): String? = parseM3uEpgUrls(content).firstOrNull()
+
+fun parseM3uEpgUrls(content: String): List<String> {
+    val first = content.removePrefix("\uFEFF").lineSequence().firstOrNull() ?: return emptyList()
+    if (!first.startsWith("#EXTM3U", ignoreCase = true)) return emptyList()
+    val match = Regex("""(?:x-tvg-url|url-tvg)\s*=\s*(?:"([^"]+)"|'([^']+)')""", RegexOption.IGNORE_CASE).find(first) ?: return emptyList()
+    return (match.groupValues[1].ifEmpty { match.groupValues[2] })
+        .split(',')
+        .map { it.trim() }
+        .filter { it.startsWith("http") }
 }

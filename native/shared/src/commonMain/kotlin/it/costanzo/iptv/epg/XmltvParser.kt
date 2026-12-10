@@ -3,7 +3,6 @@ package it.costanzo.iptv.epg
 import it.costanzo.iptv.model.Channel
 import it.costanzo.iptv.model.Programme
 
-private val PROGRAMME = Regex("""<programme\b([^>]*)>(.*?)</programme>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val ATTRIBUTE = Regex("""([\w:-]+)\s*=\s*"([^"]*)"""")
 private val TITLE = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val DESC = Regex("""<desc[^>]*>(.*?)</desc>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -39,17 +38,28 @@ fun parseXmltvTime(value: String): Long? {
 
 fun parseXmltv(content: String): Map<String, List<Programme>> {
     val result = mutableMapOf<String, MutableList<Programme>>()
+    var index = 0
     var count = 0
-    for (block in PROGRAMME.findAll(content)) {
-        val attributes = ATTRIBUTE.findAll(block.groupValues[1]).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+    while (count < 400_000) {
+        val open = content.indexOf("<programme", index, ignoreCase = true)
+        if (open < 0) break
+        val tagEnd = content.indexOf('>', open)
+        if (tagEnd < 0) break
+        val close = content.indexOf("</programme>", tagEnd, ignoreCase = true)
+        if (close < 0) break
+
+        val attributes = ATTRIBUTE.findAll(content.substring(open + 10, tagEnd))
+            .associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+        index = close + 12
+        count += 1
+
         val channel = attributes["channel"] ?: continue
         val start = attributes["start"]?.let(::parseXmltvTime) ?: continue
         val stop = attributes["stop"]?.let(::parseXmltvTime) ?: (start + 3_600_000L)
-        val title = TITLE.find(block.groupValues[2])?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotBlank() } ?: continue
-        val description = DESC.find(block.groupValues[2])?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotBlank() }
+        val body = content.substring(tagEnd + 1, close)
+        val title = TITLE.find(body)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotBlank() } ?: continue
+        val description = DESC.find(body)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotBlank() }
         result.getOrPut(channel) { mutableListOf() }.add(Programme(channel, start, stop, title, description))
-        count += 1
-        if (count >= 400_000) break
     }
     return result.mapValues { (_, programmes) -> programmes.sortedBy(Programme::start) }
 }
@@ -57,5 +67,27 @@ fun parseXmltv(content: String): Map<String, List<Programme>> {
 fun currentProgramme(programmes: List<Programme>?, now: Long): Programme? =
     programmes?.firstOrNull { it.start <= now && it.stop > now }
 
+fun compactEpgKey(value: String?): String {
+    if (value.isNullOrBlank()) return ""
+    val base = value.replace(Regex("""(\.[a-z]{2,3}){1,3}$""", RegexOption.IGNORE_CASE), "")
+    return base.lowercase().filter { it.isLetterOrDigit() }
+}
+
+fun looseEpgKey(value: String?): String =
+    compactEpgKey(value).replace(Regex("(fhd|uhd|4k|hd|sd)"), "")
+
+fun buildEpgIndex(epg: Map<String, List<Programme>>): Map<String, List<Programme>> = buildMap {
+    epg.forEach { (key, list) ->
+        put(key.lowercase(), list)
+        put(compactEpgKey(key), list)
+        put(looseEpgKey(key), list)
+    }
+}
+
 fun programmesFor(channel: Channel, epg: Map<String, List<Programme>>): List<Programme>? =
-    epg[channel.tvgId] ?: epg[channel.name]
+    epg[channel.tvgId]
+        ?: epg[compactEpgKey(channel.tvgId)]
+        ?: epg[looseEpgKey(channel.tvgId)]
+        ?: epg[channel.name]
+        ?: epg[compactEpgKey(channel.name)]
+        ?: epg[looseEpgKey(channel.name)]
