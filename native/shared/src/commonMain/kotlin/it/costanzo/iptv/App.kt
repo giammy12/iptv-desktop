@@ -406,7 +406,7 @@ private fun HomeContent(
     LazyColumn(Modifier.fillMaxSize()) {
         item { Hero(featured, featured?.let(currentFor), featured != null && featured.id in favorites, onPlay, onFavorite, onSeeAll) }
         if (liveNow.isNotEmpty()) item { Shelf("In onda ora", liveNow, favorites, currentFor, onPlay, onFavorite) }
-        lazyItems(shelves) { (name, list) ->
+        shelves.forEach { (name, list) ->
             item { Shelf(name, list.take(20), favorites, currentFor, onPlay, onFavorite) }
         }
         item { Spacer(Modifier.height(24.dp)) }
