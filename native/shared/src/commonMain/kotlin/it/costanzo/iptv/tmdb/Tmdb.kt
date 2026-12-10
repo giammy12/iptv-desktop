@@ -59,11 +59,6 @@ private fun TmdbItem.toCard(type: MediaType): MediaCard? {
 
 private fun typePath(type: MediaType): String = if (type == MediaType.MOVIE) "movie" else "tv"
 
-private fun todayIso(): String {
-    val date = Instant.fromEpochMilliseconds(nowMillis()).toLocalDateTime(TimeZone.currentSystemDefault()).date
-    return "${date.year}-${date.monthNumber.toString().padStart(2, '0')}-${date.dayOfMonth.toString().padStart(2, '0')}"
-}
-
 private fun releasedParams(type: MediaType): Map<String, String> = mapOf(
     "sort_by" to "popularity.desc",
     "vote_count.gte" to "100",

@@ -277,7 +277,8 @@ fun App(
                         val epgUrls = parseM3uEpgUrls(text)
                         if (epgUrls.isNotEmpty()) {
                             scope.launch {
-                                runCatching { readEpgCache() }.getOrNull()?.let { cached ->
+                                val cached = runCatching { readEpgCache() }.getOrNull()
+                                if (cached != null) {
                                     val parsed = withContext(Dispatchers.Default) { parseXmltv(cached) }
                                     if (epg.isEmpty()) epg = parsed
                                 }
@@ -299,7 +300,9 @@ fun App(
                                     }.onFailure { println("EPG errore $source: ${it.message}") }
                                 }
                                 if (merged.isNotEmpty()) epg = merged
-                                cachePayload?.let { xml -> runCatching { writeEpgCache(xml) } }
+                                if (cachePayload != null && cached == null) {
+                                    runCatching { writeEpgCache(cachePayload!!) }
+                                }
                             }
                         }
                     } catch (reason: Exception) {
@@ -570,7 +573,12 @@ private fun HomeContent(
     val liveNow = channels.filter { currentFor(it) != null }.take(8)
     val mixed = mixMedia(movies, series, 16)
     val heroFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(400); runCatching { heroFocus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        repeat(4) { attempt ->
+            delay(300L + attempt * 250L)
+            runCatching { heroFocus.requestFocus() }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize()) {
         item { Hero(featured, featured?.let(currentFor), featured != null && featured.id in favorites, onPlay, onFavorite, onChangeList, onSeeAll, heroFocus) }
         if (liveNow.isNotEmpty()) item { Shelf("In onda ora", liveNow, favorites, currentFor, onPlay, onFavorite) }
@@ -783,7 +791,12 @@ private fun LiveContent(
         else -> channels.filter { it.group == selectedGroup }
     }
     val first = remember { FocusRequester() }
-    LaunchedEffect(selectedGroup) { delay(70); runCatching { first.requestFocus() } }
+    LaunchedEffect(selectedGroup) {
+        repeat(3) { attempt ->
+            delay(120L + attempt * 250L)
+            runCatching { first.requestFocus() }
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 760.dp
@@ -1094,7 +1107,7 @@ private fun MediaDetailScreen(
                     )
                     Spacer(Modifier.height(20.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GradientButton(if (resolving) "Preparo lo stream…" else "Guarda ora", Modifier.focusRequester(focus)) {
+                        GradientButton(if (resolving) "Preparo lo stream…" else "Guarda ora", Modifier.focusRequester(focus), loading = resolving) {
                             if (!resolving) onPlay(media)
                         }
                         TextButton(onClick = onClose) { Text("Chiudi", color = TextMuted) }
@@ -1224,7 +1237,7 @@ private fun LiveBadge() {
 }
 
 @Composable
-private fun GradientButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun GradientButton(label: String, modifier: Modifier = Modifier, loading: Boolean = false, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "buttonFocus")
@@ -1237,7 +1250,11 @@ private fun GradientButton(label: String, modifier: Modifier = Modifier, onClick
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF04101F))
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = Color(0xFF04101F), strokeWidth = 2.dp)
+        } else {
+            Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF04101F))
+        }
         Spacer(Modifier.width(6.dp))
         Text(label, color = Color(0xFF04101F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
@@ -1342,6 +1359,16 @@ private fun PlayerScreen(channel: Channel, current: Programme?, onClose: () -> U
                     TextButton(onClick = onClose) { Text("Chiudi") }
                 }
                 current?.let { Text(it.title, color = Color(0xFFD6E0F2), fontSize = 13.sp) }
+                current?.description?.let {
+                    Text(
+                        it,
+                        color = Color(0xFF9FB0CE),
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 760.dp),
+                    )
+                }
             }
         }
     }
