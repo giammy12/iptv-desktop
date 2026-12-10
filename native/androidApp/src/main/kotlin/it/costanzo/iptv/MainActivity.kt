@@ -17,11 +17,15 @@ class MainActivity : ComponentActivity() {
             App(
                 initialUrl = preferences.getString("playlist", null),
                 initialFavorites = preferences.getStringSet("favorites", emptySet())?.toSet() ?: emptySet(),
+                initialProgress = preferences.getString("progress", null),
                 onPlaylistLoaded = { url ->
                     preferences.edit().putString("playlist", url).apply()
                 },
                 onFavoritesChanged = { favorites ->
                     preferences.edit().putStringSet("favorites", favorites).apply()
+                },
+                onProgressChanged = { progress ->
+                    preferences.edit().putString("progress", progress).apply()
                 },
             )
         }

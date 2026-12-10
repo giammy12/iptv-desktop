@@ -41,6 +41,33 @@ data class TmdbList(val page: Int = 1, val results: List<TmdbItem> = emptyList()
 @Serializable
 data class TmdbGenres(val genres: List<TmdbGenre> = emptyList())
 
+@Serializable
+data class TmdbSeason(
+    val id: Int = 0,
+    val name: String? = null,
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("episode_count") val episodeCount: Int = 0,
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("air_date") val airDate: String? = null,
+)
+
+@Serializable
+data class TmdbTvDetail(val seasons: List<TmdbSeason> = emptyList())
+
+@Serializable
+data class TmdbEpisode(
+    val id: Int = 0,
+    val name: String? = null,
+    val overview: String? = null,
+    @SerialName("episode_number") val episodeNumber: Int = 0,
+    @SerialName("season_number") val seasonNumber: Int = 0,
+    @SerialName("still_path") val stillPath: String? = null,
+    @SerialName("air_date") val airDate: String? = null,
+)
+
+@Serializable
+data class TmdbSeasonDetail(val episodes: List<TmdbEpisode> = emptyList())
+
 data class Genre(val id: Int, val name: String)
 
 private fun TmdbItem.toCard(type: MediaType): MediaCard? {
@@ -97,6 +124,18 @@ class TmdbClient(private val client: HttpClient) {
             parameter("api_key", TMDB_KEY)
             parameter("language", "it-IT")
         }.body<TmdbGenres>().genres.map { Genre(it.id, it.name) }
+
+    suspend fun tvSeasons(tmdbId: Int): List<TmdbSeason> =
+        client.get("$TMDB_BASE/tv/$tmdbId") {
+            parameter("api_key", TMDB_KEY)
+            parameter("language", "it-IT")
+        }.body<TmdbTvDetail>().seasons.filter { it.seasonNumber > 0 }
+
+    suspend fun seasonEpisodes(tmdbId: Int, season: Int): List<TmdbEpisode> =
+        client.get("$TMDB_BASE/tv/$tmdbId/season/$season") {
+            parameter("api_key", TMDB_KEY)
+            parameter("language", "it-IT")
+        }.body<TmdbSeasonDetail>().episodes.filter { it.episodeNumber > 0 }
 
     suspend fun search(query: String): List<MediaCard> {
         if (query.isBlank()) return emptyList()

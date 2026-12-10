@@ -53,6 +53,8 @@ kotlin {
             implementation(libs.media3.exoplayer.hls)
             implementation(libs.media3.exoplayer.dash)
             implementation(libs.media3.ui)
+            implementation(libs.nanohttpd)
+            implementation(libs.zxing.core)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)

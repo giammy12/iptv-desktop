@@ -11,7 +11,12 @@ import androidx.compose.ui.graphics.Color
 import it.costanzo.iptv.model.Channel
 
 @Composable
-actual fun NativeVideoPlayer(channel: Channel, modifier: Modifier) {
+actual fun NativeVideoPlayer(
+    channel: Channel,
+    modifier: Modifier,
+    startPositionMs: Long,
+    onProgress: (Long, Long) -> Unit,
+) {
     Box(modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Text("Video nativo iOS in arrivo", color = Color.White)
     }

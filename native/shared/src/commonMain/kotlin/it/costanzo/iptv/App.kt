@@ -1,6 +1,8 @@
 ﻿package it.costanzo.iptv
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,14 +30,20 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
@@ -62,15 +70,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -91,6 +107,8 @@ import it.costanzo.iptv.epg.readEpgCache
 import it.costanzo.iptv.epg.writeEpgCache
 import it.costanzo.iptv.m3u.parseM3u
 import it.costanzo.iptv.m3u.parseM3uEpgUrls
+import it.costanzo.iptv.m3u.readPlaylistCache
+import it.costanzo.iptv.m3u.writePlaylistCache
 import it.costanzo.iptv.model.Channel
 import it.costanzo.iptv.model.MediaCard
 import it.costanzo.iptv.model.MediaType
@@ -100,8 +118,13 @@ import it.costanzo.iptv.player.VodStream
 import it.costanzo.iptv.player.resolveVodStream
 import it.costanzo.iptv.tmdb.Genre
 import it.costanzo.iptv.tmdb.TmdbClient
+import it.costanzo.iptv.tmdb.TmdbEpisode
+import it.costanzo.iptv.tmdb.TmdbSeason
+import it.costanzo.iptv.ui.QrCode
 import it.costanzo.iptv.util.PlatformBackHandler
 import it.costanzo.iptv.util.nowMillis
+import it.costanzo.iptv.util.startListPairingServer
+import it.costanzo.iptv.util.stopListPairingServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -110,17 +133,20 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 
-private val Ink = Color(0xFF05070C)
-private val Panel = Color(0xFF0B101B)
-private val Panel2 = Color(0xFF121A2A)
-private val Line = Color(0xFF1D2638)
-private val TextMain = Color(0xFFF4F7FE)
-private val TextMuted = Color(0xFF98A5C0)
-private val Blue = Color(0xFF6D9BFF)
-private val Teal = Color(0xFF3EE0C2)
-private val Gold = Color(0xFFFFC86B)
-private val LiveRed = Color(0xFFFF3B4E)
+private val Ink = Color(0xFF050507)
+private val Panel = Color(0xFF0D0D10)
+private val Panel2 = Color(0xFF17171B)
+private val Line = Color(0xFF26262C)
+private val TextMain = Color(0xFFF5F5F7)
+private val TextMuted = Color(0xFFA0A0AA)
+private val Blue = Color(0xFFE50914)
+private val Teal = Color(0xFFFF4D57)
+private val Gold = Color(0xFFFFC24B)
+private val LiveRed = Color(0xFFFF2030)
 
 private val CostanzoColors = darkColorScheme(
     primary = Blue,
@@ -142,17 +168,19 @@ private const val FAVORITE_LABEL = "★ Preferiti"
 private val ADULT = Regex("(adult|adulti|xxx|porn|erotic|erotico|sex|private|hustler|penthouse|dorcel|18\\+)", RegexOption.IGNORE_CASE)
 private val EVENT_NAME = Regex("(^|\\s)(vs|contro)(\\s|$)", RegexOption.IGNORE_CASE)
 
-private enum class Tab { HOME, LIVE, MOVIES, SERIES, SEARCH, LIST }
+private enum class Tab { HOME, CONTINUE, LIVE, MOVIES, SERIES, SEARCH, LIST, ACCOUNT }
 
 private data class NavItem(val tab: Tab, val label: String, val icon: ImageVector)
 
 private val NAV_ITEMS = listOf(
     NavItem(Tab.HOME, "Home", Icons.Default.Home),
+    NavItem(Tab.CONTINUE, "Continua", Icons.Default.PlayCircle),
     NavItem(Tab.LIVE, "Dirette", Icons.Default.LiveTv),
     NavItem(Tab.MOVIES, "Film", Icons.Default.Movie),
     NavItem(Tab.SERIES, "Serie", Icons.Default.Tv),
     NavItem(Tab.SEARCH, "Cerca", Icons.Default.Search),
     NavItem(Tab.LIST, "Lista", Icons.Default.Bookmark),
+    NavItem(Tab.ACCOUNT, "Account", Icons.Default.Person),
 )
 
 private fun Channel.isAdult(): Boolean = ADULT.containsMatchIn(group) || ADULT.containsMatchIn(name)
@@ -177,7 +205,90 @@ private fun groupPriority(name: String): Int {
 
 private fun tabLabel(tab: Tab): String = NAV_ITEMS.firstOrNull { it.tab == tab }?.label ?: tab.name
 
-private data class VodPlayback(val title: String, val stream: VodStream, val poster: String?)
+private data class VodPlayback(
+    val media: MediaCard,
+    val stream: VodStream,
+    val season: Int = 1,
+    val episode: Int = 1,
+    val startAt: Long = 0,
+)
+
+@Serializable
+private data class StoredWatch(
+    val id: Int,
+    val type: String,
+    val title: String,
+    val poster: String? = null,
+    val backdrop: String? = null,
+    val year: String? = null,
+    val rating: Double? = null,
+    val overview: String? = null,
+    val season: Int = 1,
+    val episode: Int = 1,
+    val position: Long = 0,
+    val duration: Long = 0,
+    val updatedAt: Long = 0,
+)
+
+private data class WatchItem(
+    val media: MediaCard,
+    val season: Int,
+    val episode: Int,
+    val position: Long,
+    val duration: Long,
+    val updatedAt: Long,
+) {
+    val key: String get() = watchKey(media.id, season, episode)
+    val fraction: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+}
+
+private fun watchKey(id: Int, season: Int, episode: Int): String = "$id:$season:$episode"
+
+private fun WatchItem.toStored(): StoredWatch = StoredWatch(
+    id = media.id,
+    type = media.mediaType.name,
+    title = media.title,
+    poster = media.poster,
+    backdrop = media.backdrop,
+    year = media.year,
+    rating = media.rating,
+    overview = media.overview,
+    season = season,
+    episode = episode,
+    position = position,
+    duration = duration,
+    updatedAt = updatedAt,
+)
+
+private fun StoredWatch.toItem(): WatchItem = WatchItem(
+    media = MediaCard(
+        id = id,
+        mediaType = if (type == "TV") MediaType.TV else MediaType.MOVIE,
+        title = title,
+        year = year,
+        rating = rating,
+        poster = poster,
+        backdrop = backdrop,
+        overview = overview,
+    ),
+    season = season,
+    episode = episode,
+    position = position,
+    duration = duration,
+    updatedAt = updatedAt,
+)
+
+private fun parseWatch(raw: String?): Map<String, WatchItem> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+        Json { ignoreUnknownKeys = true }.decodeFromString<List<StoredWatch>>(raw)
+            .map { it.toItem() }
+            .associateBy { it.key }
+    }.getOrDefault(emptyMap())
+}
+
+private fun encodeWatch(items: Map<String, WatchItem>): String =
+    Json.encodeToString(items.values.map { it.toStored() })
 
 private fun mixMedia(movies: List<MediaCard>, series: List<MediaCard>, limit: Int): List<MediaCard> {
     val mixed = mutableListOf<MediaCard>()
@@ -201,8 +312,10 @@ private fun ratingLabel(value: Double): String = ((value * 10).toInt() / 10.0).t
 fun App(
     initialUrl: String? = null,
     initialFavorites: Set<String> = emptySet(),
+    initialProgress: String? = null,
     onPlaylistLoaded: (String) -> Unit = {},
     onFavoritesChanged: (Set<String>) -> Unit = {},
+    onProgressChanged: (String) -> Unit = {},
 ) {
     MaterialTheme(colorScheme = CostanzoColors) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
@@ -217,12 +330,16 @@ fun App(
             var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
             var epg by remember { mutableStateOf<Map<String, List<Programme>>>(emptyMap()) }
             var favorites by remember { mutableStateOf(initialFavorites) }
+            var watch by remember { mutableStateOf(parseWatch(initialProgress)) }
+            var playlistUrl by remember { mutableStateOf(initialUrl.orEmpty()) }
+            var accountMessage by remember { mutableStateOf("") }
             var loading by remember { mutableStateOf(!initialUrl.isNullOrBlank()) }
             var error by remember { mutableStateOf("") }
             var selected by remember { mutableStateOf<Channel?>(null) }
             var tab by remember { mutableStateOf(Tab.HOME) }
             var group by remember { mutableStateOf(ALL_GROUP) }
             var now by remember { mutableStateOf(nowMillis()) }
+            var pairing by remember { mutableStateOf(false) }
             var mediaDetail by remember { mutableStateOf<MediaCard?>(null) }
             var playback by remember { mutableStateOf<VodPlayback?>(null) }
             var resolving by remember { mutableStateOf(false) }
@@ -259,7 +376,7 @@ fun App(
                 onFavoritesChanged(next)
             }
 
-            fun load(url: String) {
+            fun load(url: String, silent: Boolean = false) {
                 if (url.isBlank()) return
                 scope.launch {
                     loading = true
@@ -268,11 +385,15 @@ fun App(
                         val text = client.get(url.trim()) { header(HttpHeaders.UserAgent, USER_AGENT) }.bodyAsText()
                         val parsed = parseM3u(text, url.trim())
                         channels = parsed.filterNot { it.isAdult() }
-                        epg = emptyMap()
-                        selected = null
-                        tab = Tab.HOME
-                        group = ALL_GROUP
+                        playlistUrl = url.trim()
+                        if (!silent) {
+                            selected = null
+                            tab = Tab.HOME
+                            group = ALL_GROUP
+                        }
                         onPlaylistLoaded(url.trim())
+                        runCatching { writePlaylistCache(text) }
+                        accountMessage = "Lista aggiornata: ${channels.size} canali."
 
                         val epgUrls = parseM3uEpgUrls(text)
                         if (epgUrls.isNotEmpty()) {
@@ -307,6 +428,7 @@ fun App(
                         }
                     } catch (reason: Exception) {
                         error = reason.message ?: "Impossibile caricare la lista"
+                        if (silent) accountMessage = "Aggiornamento non riuscito: ${error}"
                     } finally {
                         loading = false
                     }
@@ -314,7 +436,24 @@ fun App(
             }
 
             LaunchedEffect(initialUrl) {
-                if (!initialUrl.isNullOrBlank() && channels.isEmpty()) load(initialUrl)
+                val url = initialUrl
+                if (url.isNullOrBlank() || channels.isNotEmpty()) return@LaunchedEffect
+                val cachedPlaylist = runCatching { readPlaylistCache() }.getOrNull()
+                if (!cachedPlaylist.isNullOrBlank()) {
+                    val parsed = withContext(Dispatchers.Default) {
+                        runCatching { parseM3u(cachedPlaylist, url) }.getOrNull()
+                    }
+                    if (parsed != null) {
+                        channels = parsed.filterNot { it.isAdult() }
+                        loading = false
+                        val cachedEpg = runCatching { readEpgCache() }.getOrNull()
+                        if (cachedEpg != null) {
+                            val parsedEpg = withContext(Dispatchers.Default) { parseXmltv(cachedEpg) }
+                            if (parsedEpg.isNotEmpty()) epg = parsedEpg
+                        }
+                    }
+                }
+                load(url)
             }
 
             val epgIndex = remember(epg) { buildEpgIndex(epg) }
@@ -323,6 +462,47 @@ fun App(
             val openMedia: (MediaCard) -> Unit = {
                 mediaDetail = it
                 playbackError = ""
+            }
+
+            fun startPlayback(media: MediaCard, season: Int = 1, episode: Int = 1) {
+                mediaDetail = media
+                playbackError = ""
+                val resume = watch[watchKey(media.id, season, episode)]?.position ?: 0L
+                scope.launch {
+                    resolving = true
+                    playbackError = ""
+                    val stream = runCatching {
+                        resolveVodStream(media.mediaType, media.id, season, episode)
+                    }.getOrNull()
+                    resolving = false
+                    if (stream != null && mediaDetail?.id == media.id) {
+                        playback = VodPlayback(media, stream, season, episode, resume)
+                    } else if (stream == null && mediaDetail?.id == media.id) {
+                        playbackError = "Stream non disponibile per questo titolo. Riprova tra poco."
+                    }
+                }
+            }
+
+            fun recordProgress(playback: VodPlayback, position: Long, duration: Long) {
+                if (duration <= 0) return
+                val key = watchKey(playback.media.id, playback.season, playback.episode)
+                val next = watch.toMutableMap()
+                if (position < 10_000L || position >= duration * 0.94) {
+                    next.remove(key)
+                } else {
+                    next[key] = WatchItem(
+                        media = playback.media,
+                        season = playback.season,
+                        episode = playback.episode,
+                        position = position,
+                        duration = duration,
+                        updatedAt = nowMillis(),
+                    )
+                }
+                if (next != watch) {
+                    watch = next
+                    onProgressChanged(encodeWatch(next))
+                }
             }
 
             PlatformBackHandler(enabled = playback != null || selected != null || mediaDetail != null) {
@@ -337,29 +517,32 @@ fun App(
             }
 
             when {
-                playback != null -> VodPlayerScreen(playback!!) { playback = null }
+                playback != null -> {
+                    val current = playback!!
+                    VodPlayerScreen(
+                        playback = current,
+                        onClose = { playback = null },
+                        onProgress = { position, duration -> recordProgress(current, position, duration) },
+                    )
+                }
                 selected != null -> PlayerScreen(selected!!, currentFor(selected!!), onClose = { selected = null })
                 mediaDetail != null -> MediaDetailScreen(
                     media = mediaDetail!!,
+                    tmdb = tmdb,
                     resolving = resolving,
                     error = playbackError,
                     onClose = { mediaDetail = null; playbackError = "" },
-                    onPlay = { media ->
-                        scope.launch {
-                            resolving = true
-                            playbackError = ""
-                            val stream = runCatching { resolveVodStream(media.mediaType, media.id) }.getOrNull()
-                            resolving = false
-                            if (stream != null && mediaDetail?.id == media.id) {
-                                playback = VodPlayback(media.title, stream, media.poster)
-                            } else if (stream == null && mediaDetail?.id == media.id) {
-                                playbackError = "Stream non disponibile per questo titolo. Riprova tra poco."
-                            }
-                        }
-                    },
+                    onPlay = { season, episode -> startPlayback(mediaDetail!!, season, episode) },
                 )
                 channels.isEmpty() && loading -> LoadingScreen()
-                channels.isEmpty() -> ImportScreen(initialUrl.orEmpty(), loading, error, ::load)
+                pairing -> PairingScreen(
+                    onClose = { pairing = false },
+                    onReceived = { url ->
+                        pairing = false
+                        load(url)
+                    },
+                )
+                channels.isEmpty() -> ImportScreen(initialUrl.orEmpty(), loading, error, ::load, onQr = { pairing = true })
                 else -> MainShell(
                     channels = channels,
                     favorites = favorites,
@@ -373,6 +556,14 @@ fun App(
                     vodLoading = vodLoading,
                     tmdb = tmdb,
                     onOpenMedia = openMedia,
+                    onPlayMedia = { startPlayback(it) },
+                    continueItems = watch.values.sortedByDescending { it.updatedAt },
+                    onResume = { startPlayback(it.media, it.season, it.episode) },
+                    playlistUrl = playlistUrl,
+                    loading = loading,
+                    accountMessage = accountMessage,
+                    onRefresh = { load(playlistUrl, silent = true) },
+                    onQr = { pairing = true },
                     onTab = { tab = it },
                     onGroup = { group = it },
                     onPlay = { selected = it },
@@ -398,6 +589,14 @@ private fun MainShell(
     vodLoading: Boolean,
     tmdb: TmdbClient,
     onOpenMedia: (MediaCard) -> Unit,
+    onPlayMedia: (MediaCard) -> Unit,
+    continueItems: List<WatchItem>,
+    onResume: (WatchItem) -> Unit,
+    playlistUrl: String,
+    loading: Boolean,
+    accountMessage: String,
+    onRefresh: () -> Unit,
+    onQr: () -> Unit,
     onTab: (Tab) -> Unit,
     onGroup: (String) -> Unit,
     onPlay: (Channel) -> Unit,
@@ -420,12 +619,27 @@ private fun MainShell(
                         onPlay = onPlay,
                         onFavorite = onFavorite,
                         onOpenMedia = onOpenMedia,
+                        onPlayMedia = onPlayMedia,
+                        continueItems = continueItems,
+                        onResume = onResume,
                         onChangeList = onChangeList,
                     ) {
                         onGroup(ALL_GROUP)
                         onTab(Tab.LIVE)
                     }
                     Tab.LIVE -> LiveContent(channels, favorites, group, currentFor, onPlay, onFavorite, onGroup)
+                    Tab.CONTINUE -> ContinueContent(continueItems, onResume)
+                    Tab.ACCOUNT -> AccountContent(
+                        playlistUrl = playlistUrl,
+                        channelCount = channels.size,
+                        favoriteCount = favorites.size,
+                        continueCount = continueItems.size,
+                        loading = loading,
+                        message = accountMessage,
+                        onRefresh = onRefresh,
+                        onChangeList = onChangeList,
+                        onQr = onQr,
+                    )
                     Tab.MOVIES -> CatalogContent(
                         title = "Film",
                         eyebrow = "CINEMA A CASA",
@@ -457,15 +671,11 @@ private fun MainShell(
 @Composable
 private fun Rail(tab: Tab, onTab: (Tab) -> Unit, onChangeList: () -> Unit) {
     Column(
-        Modifier.width(100.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Panel, Ink))).padding(8.dp),
+        Modifier.width(96.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Panel, Ink))).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
-                .background(Brush.linearGradient(listOf(Blue, Teal))).padding(10.dp),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF04101F)) }
-        Text("IPTV", color = TextMain, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp, modifier = Modifier.padding(top = 5.dp, bottom = 10.dp))
+        CostanzoLogo(36.dp)
+        Text("IPTV", color = TextMain, fontSize = 8.5.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
         NAV_ITEMS.forEach { item ->
             RailItem(item, tab == item.tab) { onTab(item.tab) }
         }
@@ -488,23 +698,23 @@ private fun RailItem(item: NavItem, active: Boolean, onClick: () -> Unit) {
         else -> TextMuted
     }
     Box(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp)
+        Modifier.fillMaxWidth().padding(vertical = 1.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(11.dp))
             .background(background)
-            .border(1.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
+            .border(1.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(11.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(vertical = 7.dp),
+            .padding(vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            Text(item.label, color = tint, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Text(item.label, color = tint, fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         if (active && !focused) {
             Box(
-                Modifier.align(Alignment.CenterStart).padding(start = 4.dp)
-                    .width(3.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(Teal),
+                Modifier.align(Alignment.CenterStart).padding(start = 3.dp)
+                    .width(3.dp).height(20.dp).clip(RoundedCornerShape(2.dp)).background(Teal),
             )
         }
     }
@@ -564,24 +774,42 @@ private fun HomeContent(
     onPlay: (Channel) -> Unit,
     onFavorite: (String) -> Unit,
     onOpenMedia: (MediaCard) -> Unit,
+    onPlayMedia: (MediaCard) -> Unit,
+    continueItems: List<WatchItem>,
+    onResume: (WatchItem) -> Unit,
     onChangeList: () -> Unit,
     onSeeAll: () -> Unit,
 ) {
-    val featured = channels.firstOrNull { it.isEvent() && currentFor(it) != null }
-        ?: channels.firstOrNull { groupPriority(it.group) <= 1 && currentFor(it) != null }
-        ?: channels.firstOrNull()
-    val liveNow = channels.filter { currentFor(it) != null }.take(8)
+    val liveRow = mixChannels(channels, 10)
     val mixed = mixMedia(movies, series, 16)
     val heroFocus = remember { FocusRequester() }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(Unit) {
         repeat(4) { attempt ->
-            delay(300L + attempt * 250L)
+            delay(250L + attempt * 250L)
             runCatching { heroFocus.requestFocus() }
         }
     }
+    LaunchedEffect(movies.firstOrNull()?.id) {
+        if (movies.isNotEmpty()) {
+            repeat(3) { attempt ->
+                delay(300L + attempt * 300L)
+                runCatching { heroFocus.requestFocus() }
+            }
+        }
+    }
+    LaunchedEffect(windowFocused) {
+        if (windowFocused) {
+            repeat(2) { attempt ->
+                delay(150L + attempt * 220L)
+                runCatching { heroFocus.requestFocus() }
+            }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize()) {
-        item { Hero(featured, featured?.let(currentFor), featured != null && featured.id in favorites, onPlay, onFavorite, onChangeList, onSeeAll, heroFocus) }
-        if (liveNow.isNotEmpty()) item { Shelf("In onda ora", liveNow, favorites, currentFor, onPlay, onFavorite) }
+        item { MovieHero(movies, onOpenMedia, onPlayMedia, onChangeList, onSeeAll, heroFocus) }
+        if (liveRow.isNotEmpty()) item { Shelf("Dirette", liveRow, favorites, currentFor, onPlay, onFavorite) }
+        if (continueItems.isNotEmpty()) item { ContinueShelf(continueItems.take(12), onResume) }
         if (mixed.isNotEmpty()) item { MediaShelf("Film e Serie", mixed, onOpenMedia) }
         if (movies.isNotEmpty()) item { MediaShelf("Film del momento", movies.take(16), onOpenMedia) }
         if (series.isNotEmpty()) item { MediaShelf("Serie del momento", series.take(16), onOpenMedia) }
@@ -590,62 +818,121 @@ private fun HomeContent(
     }
 }
 
+private fun mixChannels(channels: List<Channel>, limit: Int): List<Channel> {
+    val groups = channels.groupBy { it.group }.values.map { it.iterator() }
+    val mixed = mutableListOf<Channel>()
+    var added = true
+    while (mixed.size < limit && added) {
+        added = false
+        for (iterator in groups) {
+            if (iterator.hasNext()) {
+                mixed.add(iterator.next())
+                added = true
+                if (mixed.size >= limit) break
+            }
+        }
+    }
+    return mixed
+}
+
 @Composable
-private fun Hero(
-    channel: Channel?,
-    current: Programme?,
-    favorite: Boolean,
-    onPlay: (Channel) -> Unit,
-    onFavorite: (String) -> Unit,
+private fun MovieHero(
+    movies: List<MediaCard>,
+    onOpenMedia: (MediaCard) -> Unit,
+    onPlayMedia: (MediaCard) -> Unit,
     onChangeList: () -> Unit,
     onSeeAll: () -> Unit,
     focus: FocusRequester,
 ) {
+    val items = remember(movies) { movies.take(6) }
+    var index by remember(items) { mutableStateOf(0) }
+    LaunchedEffect(items) {
+        if (items.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(7_000)
+            index = (index + 1) % items.size
+        }
+    }
+    val media = items.getOrNull(index)
     Box(
-        Modifier.fillMaxWidth().height(360.dp).background(
-            Brush.linearGradient(listOf(Color(0xFF13213E), Color(0xFF0A0E17), Ink)),
+        Modifier.fillMaxWidth().height(330.dp).background(
+            Brush.linearGradient(listOf(Color(0xFF2A0A0D), Color(0xFF0A0A0C), Ink)),
         ),
     ) {
-        if (channel?.logo != null) {
-            AsyncImage(
-                model = channel.logo,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize().padding(48.dp),
-                contentScale = ContentScale.Fit,
-                alpha = 0.16f,
-            )
-        }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD906070B), Ink))))
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 34.dp, vertical = 30.dp).widthIn(max = 760.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LiveBadge()
-                Spacer(Modifier.width(10.dp))
-                Text(channel?.group ?: "COSTANZO IPTV", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Crossfade(targetState = media?.backdrop ?: media?.poster, label = "heroBackdrop") { image ->
+            if (image != null) {
+                AsyncImage(
+                    model = image,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.45f,
+                )
             }
-            Spacer(Modifier.height(8.dp))
+        }
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF2050507), Color(0xB3050507), Color(0x33050507)))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22050507), Color(0x99050507), Ink))))
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 34.dp, vertical = 22.dp).widthIn(max = 760.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("IN EVIDENZA", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.6.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    if (media?.mediaType == MediaType.TV) "SERIE TV" else "FILM",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Text(
-                channel?.name ?: "Nessun canale",
+                media?.title ?: "Costanzo IPTV",
                 color = TextMain,
-                fontSize = 42.sp,
+                fontSize = 38.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                media?.year?.let { Text(it, color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                media?.rating?.let {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Star, null, tint = Gold, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(ratingLabel(it), color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             Text(
-                current?.title ?: channel?.let { "Diretta · ${it.group}" } ?: "Scegli un canale per iniziare",
-                color = Color(0xFFD4DDF0),
-                fontSize = 15.sp,
-                maxLines = 1,
+                media?.overview ?: "Sto caricando il catalogo…",
+                color = Color(0xFFD6D6DC),
+                fontSize = 13.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (channel != null) {
-                    GradientButton("Guarda ora", Modifier.focusRequester(focus)) { onPlay(channel) }
-                    PillButton(if (favorite) "In lista" else "La mia lista", icon = Icons.Default.Star) { onFavorite(channel.id) }
+                if (media != null) {
+                    GradientButton("Riproduci", Modifier.focusRequester(focus)) { onPlayMedia(media) }
+                    PillButton("Dettagli", icon = Icons.Default.Info) { onOpenMedia(media) }
                 }
                 TextButton(onClick = onSeeAll) { Text("Tutte le dirette", color = TextMuted) }
                 TextButton(onClick = onChangeList) { Text("Cambia lista", color = TextMuted) }
+            }
+        }
+        if (items.size > 1) {
+            Row(
+                Modifier.align(Alignment.BottomEnd).padding(26.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.indices.forEach { i ->
+                    Box(
+                        Modifier.width(if (i == index) 22.dp else 8.dp).height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (i == index) Teal else Color(0x66FFFFFF)),
+                    )
+                }
             }
         }
     }
@@ -704,6 +991,182 @@ private fun MediaShelf(title: String, items: List<MediaCard>, onOpen: (MediaCard
                 MediaPosterTile(media, Modifier.width(148.dp)) { onOpen(media) }
             }
         }
+    }
+}
+
+@Composable
+private fun ContinueShelf(items: List<WatchItem>, onResume: (WatchItem) -> Unit) {
+    if (items.isEmpty()) return
+    Column(Modifier.padding(top = 14.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 26.dp), verticalAlignment = Alignment.Bottom) {
+            Text("Continua a guardare", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            Text("${items.size} titoli", color = TextMuted, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            lazyItems(items) { item ->
+                ContinueCard(item, Modifier.width(148.dp)) { onResume(item) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueCard(item: WatchItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "continueFocus")
+    Column(modifier) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(RoundedCornerShape(12.dp))
+                .background(Panel2)
+                .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Line, RoundedCornerShape(12.dp))
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        ) {
+            if (item.media.poster != null) {
+                AsyncImage(
+                    model = item.media.poster,
+                    contentDescription = item.media.title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x44000000), Color(0xF207070A)))))
+            if (item.media.mediaType == MediaType.TV) {
+                Text(
+                    "S${item.season} · E${item.episode}",
+                    color = Color.White,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp)).background(Blue).padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+            Text(
+                item.media.title,
+                color = Color.White,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            )
+            if (focused) {
+                Box(
+                    Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Color(0xE6FFFFFF)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF050507)) }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF))) {
+            Box(Modifier.fillMaxWidth(item.fraction).height(3.dp).background(Blue))
+        }
+        Spacer(Modifier.height(3.dp))
+        Text("Riprendi", color = Teal, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ContinueContent(items: List<WatchItem>, onResume: (WatchItem) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(26.dp)) {
+        Text("CONTINUA A GUARDARE", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.6.sp)
+        Text("Continua a guardare", color = TextMain, fontSize = 30.sp, fontWeight = FontWeight.Black)
+        Text("${items.size} titoli iniziati", color = TextMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(14.dp))
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Non hai ancora iniziato nessun film o serie.", color = TextMuted, fontSize = 14.sp)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(170.dp),
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                gridItems(items) { item -> ContinueCard(item) { onResume(item) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountContent(
+    playlistUrl: String,
+    channelCount: Int,
+    favoriteCount: Int,
+    continueCount: Int,
+    loading: Boolean,
+    message: String,
+    onRefresh: () -> Unit,
+    onChangeList: () -> Unit,
+    onQr: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(26.dp)) {
+        Text("ACCOUNT", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.6.sp)
+        Text("Il tuo account", color = TextMain, fontSize = 30.sp, fontWeight = FontWeight.Black)
+        Text("Lista, aggiornamenti e collegamento da telefono.", color = TextMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            AccountCard("Lista collegata", Modifier.weight(1f)) {
+                Text(
+                    playlistUrl.ifBlank { "Nessuna lista collegata" },
+                    color = TextMain,
+                    fontSize = 11.5.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "$channelCount canali · $favoriteCount preferiti · $continueCount in corso",
+                    color = TextMuted,
+                    fontSize = 10.5.sp,
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GradientButton(if (loading) "Aggiorno…" else "Aggiorna lista", loading = loading) {
+                        if (!loading) onRefresh()
+                    }
+                    PillButton("Cambia lista", Icons.Default.Edit, onChangeList)
+                }
+            }
+            AccountCard("Collega da telefono", Modifier.weight(1f)) {
+                Text(
+                    "Apri il QR sul telefono, incolla il link M3U e invia. Telefono e TV devono essere sulla stessa Wi-Fi.",
+                    color = TextMuted,
+                    fontSize = 11.5.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(14.dp))
+                GradientButton("Mostra QR") { onQr() }
+            }
+        }
+        if (message.isNotBlank()) {
+            Spacer(Modifier.height(14.dp))
+            Text(message, color = Teal, fontSize = 12.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        Text("Costanzo IPTV 1.0.0 · le liste restano sul dispositivo", color = TextMuted, fontSize = 10.5.sp)
+    }
+}
+
+@Composable
+private fun AccountCard(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(Panel)
+            .border(1.dp, Line, RoundedCornerShape(16.dp)).padding(18.dp),
+    ) {
+        Text(title, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        content()
     }
 }
 
@@ -791,10 +1254,19 @@ private fun LiveContent(
         else -> channels.filter { it.group == selectedGroup }
     }
     val first = remember { FocusRequester() }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(selectedGroup) {
         repeat(3) { attempt ->
             delay(120L + attempt * 250L)
             runCatching { first.requestFocus() }
+        }
+    }
+    LaunchedEffect(selectedGroup, windowFocused) {
+        if (windowFocused) {
+            repeat(2) { attempt ->
+                delay(150L + attempt * 220L)
+                runCatching { first.requestFocus() }
+            }
         }
     }
 
@@ -1040,13 +1512,57 @@ private fun CatalogContent(
 @Composable
 private fun MediaDetailScreen(
     media: MediaCard,
+    tmdb: TmdbClient,
     resolving: Boolean,
     error: String,
     onClose: () -> Unit,
-    onPlay: (MediaCard) -> Unit,
+    onPlay: (season: Int, episode: Int) -> Unit,
 ) {
+    val isTv = media.mediaType == MediaType.TV
     val focus = remember { FocusRequester() }
-    LaunchedEffect(media.id) { delay(300); runCatching { focus.requestFocus() } }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var seasons by remember(media.id) { mutableStateOf<List<TmdbSeason>>(emptyList()) }
+    var episodes by remember(media.id) { mutableStateOf<List<TmdbEpisode>>(emptyList()) }
+    var selectedSeason by remember(media.id) { mutableStateOf(1) }
+    var selectedEpisode by remember(media.id) { mutableStateOf(1) }
+    var loadingEpisodes by remember(media.id) { mutableStateOf(isTv) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(media.id, windowFocused) {
+        if (windowFocused) {
+            repeat(2) { attempt ->
+                delay(200L + attempt * 250L)
+                runCatching { focus.requestFocus() }
+            }
+        }
+    }
+
+    LaunchedEffect(media.id, isTv) {
+        if (!isTv) return@LaunchedEffect
+        loadingEpisodes = true
+        val loaded = runCatching { tmdb.tvSeasons(media.id) }.getOrDefault(emptyList())
+        seasons = loaded
+        val first = loaded.firstOrNull()?.seasonNumber ?: 1
+        selectedSeason = first
+        val eps = runCatching { tmdb.seasonEpisodes(media.id, first) }.getOrDefault(emptyList())
+        episodes = eps
+        selectedEpisode = eps.firstOrNull()?.episodeNumber ?: 1
+        loadingEpisodes = false
+    }
+
+    fun chooseSeason(number: Int) {
+        if (number == selectedSeason && episodes.isNotEmpty()) return
+        selectedSeason = number
+        selectedEpisode = 1
+        loadingEpisodes = true
+        scope.launch {
+            val eps = runCatching { tmdb.seasonEpisodes(media.id, number) }.getOrDefault(emptyList())
+            episodes = eps
+            selectedEpisode = eps.firstOrNull()?.episodeNumber ?: 1
+            loadingEpisodes = false
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Ink)) {
         if (media.backdrop != null) {
             AsyncImage(
@@ -1057,58 +1573,69 @@ private fun MediaDetailScreen(
                 alpha = 0.4f,
             )
         }
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF005070C), Color(0xCC05070C), Color(0xF005070C)))))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x9905070C), Ink))))
-        Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 32.dp)) {
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF0050507), Color(0xCC050507), Color(0xF0050507)))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99050507), Ink))))
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 42.dp, vertical = 26.dp),
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onClose) { Text("‹ Indietro", color = TextMain) }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    if (media.mediaType == MediaType.MOVIE) "FILM" else "SERIE TV",
+                    if (isTv) "SERIE TV" else "FILM",
                     color = Teal,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 2.4.sp,
                 )
             }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 if (media.poster != null) {
                     AsyncImage(
                         model = media.poster,
                         contentDescription = media.title,
-                        modifier = Modifier.width(190.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)),
+                        modifier = Modifier.width(132.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)),
                         contentScale = ContentScale.Crop,
                     )
-                    Spacer(Modifier.width(26.dp))
+                    Spacer(Modifier.width(20.dp))
                 }
                 Column(Modifier.widthIn(max = 760.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         media.year?.let {
-                            Text(it, color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(it, color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         media.rating?.let {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Star, null, tint = Gold, modifier = Modifier.size(13.dp))
+                                Icon(Icons.Default.Star, null, tint = Gold, modifier = Modifier.size(12.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(ratingLabel(it), color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(ratingLabel(it), color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(media.title, color = TextMain, fontSize = 44.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Text(media.title, color = TextMain, fontSize = 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         media.overview ?: "Sinossi non disponibile per questo titolo.",
-                        color = Color(0xFFCBD6EA),
-                        fontSize = 14.sp,
-                        maxLines = 6,
+                        color = Color(0xFFD0D0D6),
+                        fontSize = 12.5.sp,
+                        maxLines = if (isTv) 2 else 3,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GradientButton(if (resolving) "Preparo lo stream…" else "Guarda ora", Modifier.focusRequester(focus), loading = resolving) {
-                            if (!resolving) onPlay(media)
+                        GradientButton(
+                            label = when {
+                                resolving -> "Preparo lo stream…"
+                                isTv -> "Guarda S$selectedSeason · E$selectedEpisode"
+                                else -> "Guarda ora"
+                            },
+                            modifier = Modifier.focusRequester(focus),
+                            loading = resolving,
+                        ) {
+                            if (!resolving) onPlay(selectedSeason, selectedEpisode)
                         }
                         TextButton(onClick = onClose) { Text("Chiudi", color = TextMuted) }
                     }
@@ -1118,32 +1645,146 @@ private fun MediaDetailScreen(
                     }
                 }
             }
+            if (isTv) {
+                Spacer(Modifier.height(12.dp))
+                Text("Episodi", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.height(6.dp))
+                if (seasons.isNotEmpty()) {
+                    LazyRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        lazyItems(seasons) { season ->
+                            Focusable(
+                                Modifier,
+                                RoundedCornerShape(999.dp),
+                                season.seasonNumber == selectedSeason,
+                                { chooseSeason(season.seasonNumber) },
+                            ) {
+                                Text(
+                                    "Stagione ${season.seasonNumber}",
+                                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                when {
+                    loadingEpisodes -> Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Teal, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                    }
+                    episodes.isEmpty() -> Text("Nessun episodio disponibile per questa stagione.", color = TextMuted, fontSize = 12.sp)
+                    else -> LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        lazyItems(episodes) { episode ->
+                            EpisodeCard(
+                                episode = episode,
+                                selected = episode.episodeNumber == selectedEpisode,
+                                onClick = {
+                                    selectedEpisode = episode.episodeNumber
+                                    onPlay(selectedSeason, episode.episodeNumber)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
         }
     }
 }
 
 @Composable
-private fun VodPlayerScreen(playback: VodPlayback, onClose: () -> Unit) {
+private fun EpisodeCard(episode: TmdbEpisode, selected: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "episodeFocus")
+    Column(Modifier.width(174.dp)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(RoundedCornerShape(11.dp))
+                .background(Panel2)
+                .border(if (selected || focused) 2.dp else 1.dp, if (focused) Color.White else if (selected) Teal else Line, RoundedCornerShape(11.dp))
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        ) {
+            if (episode.stillPath != null) {
+                AsyncImage(
+                    model = "https://image.tmdb.org/t/p/w300${episode.stillPath}",
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC050507)))))
+            Row(
+                Modifier.align(Alignment.TopStart).padding(6.dp)
+                    .clip(RoundedCornerShape(5.dp)).background(Blue).padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("E${episode.episodeNumber}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black)
+            }
+            Text(
+                episode.name ?: "Episodio ${episode.episodeNumber}",
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).padding(7.dp),
+            )
+            if (focused) {
+                Box(
+                    Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape).background(Color(0xE6FFFFFF)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF050507)) }
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            episode.name ?: "Episodio ${episode.episodeNumber}",
+            color = if (selected) Teal else TextMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun VodPlayerScreen(playback: VodPlayback, onClose: () -> Unit, onProgress: (Long, Long) -> Unit) {
+    val title = playback.media.title
+    val subtitle = if (playback.media.mediaType == MediaType.TV) "Stagione ${playback.season} · Episodio ${playback.episode}" else null
     val channel = remember(playback) {
         Channel(
             id = "vod",
-            name = playback.title,
+            name = title,
             url = playback.stream.url,
             group = "VOD",
-            logo = playback.poster,
+            logo = playback.media.poster,
             userAgent = USER_AGENT,
             referrer = playback.stream.referrer,
             forceHls = true,
         )
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        NativeVideoPlayer(channel, Modifier.fillMaxSize())
+        NativeVideoPlayer(channel, Modifier.fillMaxSize(), playback.startAt, onProgress)
         Box(
             Modifier.fillMaxWidth().height(170.dp)
                 .background(Brush.verticalGradient(listOf(Color(0xE605070C), Color(0x6605070C), Color.Transparent))),
         ) {
             Row(Modifier.padding(horizontal = 24.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(playback.title, color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column {
+                    Text(title, color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    subtitle?.let { Text(it, color = Color(0xFFB9B9C2), fontSize = 12.sp) }
+                }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("Chiudi") }
             }
@@ -1168,7 +1809,7 @@ private fun ChannelTile(
             .aspectRatio(16f / 9f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(14.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF162033), Color(0xFF070A12))))
+            .background(Brush.linearGradient(listOf(Color(0xFF1B1216), Color(0xFF070708))))
             .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Line, RoundedCornerShape(14.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
@@ -1225,6 +1866,29 @@ private fun ChannelTile(
 }
 
 @Composable
+private fun CostanzoLogo(size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val stroke = this.size.minDimension * 0.15f
+        drawArc(
+            color = Blue,
+            startAngle = 38f,
+            sweepAngle = 284f,
+            useCenter = false,
+            topLeft = Offset(stroke / 2f, stroke / 2f),
+            size = Size(this.size.width - stroke, this.size.height - stroke),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        val triangle = Path().apply {
+            moveTo(this@Canvas.size.width * 0.40f, this@Canvas.size.height * 0.30f)
+            lineTo(this@Canvas.size.width * 0.40f, this@Canvas.size.height * 0.70f)
+            lineTo(this@Canvas.size.width * 0.72f, this@Canvas.size.height * 0.50f)
+            close()
+        }
+        drawPath(triangle, Color.White)
+    }
+}
+
+@Composable
 private fun LiveBadge() {
     Row(
         Modifier.clip(RoundedCornerShape(4.dp)).background(LiveRed).padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1264,7 +1928,7 @@ private fun GradientButton(label: String, modifier: Modifier = Modifier, loading
 private fun PillButton(label: String, icon: ImageVector, onClick: () -> Unit) {
     Focusable(Modifier, RoundedCornerShape(999.dp), false, onClick) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = Color.Unspecified, modifier = Modifier.size(16.dp))
+            Icon(icon, null, tint = TextMain, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -1298,12 +1962,13 @@ private fun Focusable(
 @Composable
 private fun LoadingScreen() {
     Box(
-        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF101B31), Ink))),
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF1A0A0C), Ink))),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("COSTANZO", color = Blue, fontSize = 52.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-            Text("IPTV", color = Teal, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 9.sp)
+            CostanzoLogo(72.dp)
+            Text("COSTANZO", color = TextMain, fontSize = 38.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+            Text("IPTV", color = Teal, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 8.sp)
             Spacer(Modifier.height(10.dp))
             CircularProgressIndicator(color = Teal, strokeWidth = 3.dp)
             Text("Carico la tua lista…", color = TextMuted, fontSize = 14.sp)
@@ -1312,12 +1977,54 @@ private fun LoadingScreen() {
 }
 
 @Composable
-private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, onLoad: (String) -> Unit) {
+private fun PairingScreen(onClose: () -> Unit, onReceived: (String) -> Unit) {
+    var address by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        address = startListPairingServer { url -> onReceived(url) }
+        onDispose { stopListPairingServer() }
+    }
+    Box(
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF1A0A0C), Ink))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.widthIn(max = 760.dp).padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("COLLEGA LA LISTA", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.6.sp)
+            Text("Scansiona il QR", color = TextMain, fontSize = 34.sp, fontWeight = FontWeight.Black)
+            Text(
+                "Apri il QR con il telefono, incolla il link M3U e premi Invia. Telefono e TV devono essere sulla stessa Wi-Fi.",
+                color = TextMuted,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
+            if (address != null) {
+                Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(14.dp)) {
+                    QrCode(address!!, Modifier.size(260.dp))
+                }
+                Text(address!!, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            } else {
+                Text(
+                    "Collegamento non disponibile: controlla la connessione di rete della TV.",
+                    color = Color(0xFFFF8A8A),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            TextButton(onClick = onClose) { Text("Preferisco incollare il link", color = TextMuted) }
+        }
+    }
+}
+
+@Composable
+private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, onLoad: (String) -> Unit, onQr: () -> Unit) {
     var url by remember { mutableStateOf(initialUrl) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
     Box(
-        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF101B31), Ink))),
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF1A0A0C), Ink))),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1325,8 +2032,9 @@ private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, on
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("COSTANZO", color = Blue, fontSize = 52.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-            Text("IPTV", color = Teal, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 9.sp)
+            CostanzoLogo(54.dp)
+            Text("COSTANZO", color = Blue, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+            Text("IPTV", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 9.sp)
             Spacer(Modifier.height(8.dp))
             Text("La tua TV, le dirette e la guida EPG. In un'unica app.", color = TextMuted, fontSize = 14.sp)
             OutlinedTextField(
@@ -1339,6 +2047,7 @@ private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, on
             Button(onClick = { onLoad(url) }, enabled = !loading && url.isNotBlank(), modifier = Modifier.focusRequester(focus)) {
                 if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Carica lista")
             }
+            TextButton(onClick = onQr) { Text("Collega la lista con QR", color = Teal, fontWeight = FontWeight.SemiBold) }
             if (error.isNotBlank()) Text(error, color = Color(0xFFFF8A8A), fontSize = 13.sp)
         }
     }

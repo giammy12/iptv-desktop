@@ -15,19 +15,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -45,13 +46,18 @@ import it.costanzo.iptv.model.Channel
 
 @UnstableApi
 @Composable
-actual fun NativeVideoPlayer(channel: Channel, modifier: Modifier) {
+actual fun NativeVideoPlayer(
+    channel: Channel,
+    modifier: Modifier,
+    startPositionMs: Long,
+    onProgress: (Long, Long) -> Unit,
+) {
     val context = LocalContext.current
     var error by remember(channel.url) { mutableStateOf<String?>(null) }
     var ready by remember(channel.url) { mutableStateOf(false) }
 
-    val player = remember(channel.url) {
-        Log.d("CostanzoPlayer", "Avvio ${channel.name} ua=${channel.userAgent} drm=${channel.licenseType} url=${channel.url.take(120)}")
+    val player = remember(channel.url, startPositionMs) {
+        Log.d("CostanzoPlayer", "Avvio ${channel.name} ua=${channel.userAgent} drm=${channel.licenseType} start=$startPositionMs url=${channel.url.take(120)}")
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(channel.userAgent ?: "Mozilla/5.0 (Linux; Android 14; Android TV) CostanzoIPTV/1.0")
             .setAllowCrossProtocolRedirects(true)
@@ -82,9 +88,18 @@ actual fun NativeVideoPlayer(channel: Channel, modifier: Modifier) {
                     mimeType?.let { setMimeType(it) }
                 }.build()
                 setMediaItem(item)
+                if (startPositionMs > 0) seekTo(startPositionMs)
                 prepare()
                 playWhenReady = true
             }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            delay(5_000)
+            val duration = player.duration
+            if (duration > 0) onProgress(player.currentPosition.coerceAtLeast(0), duration)
+        }
     }
 
     DisposableEffect(player) {
@@ -111,6 +126,8 @@ actual fun NativeVideoPlayer(channel: Channel, modifier: Modifier) {
         }
         player.addListener(listener)
         onDispose {
+            val duration = player.duration
+            if (duration > 0) onProgress(player.currentPosition.coerceAtLeast(0), duration)
             player.removeListener(listener)
             player.release()
         }
@@ -126,13 +143,13 @@ actual fun NativeVideoPlayer(channel: Channel, modifier: Modifier) {
         if (error == null && !ready) {
             CircularProgressIndicator(
                 Modifier.align(Alignment.Center).size(42.dp),
-                color = Color(0xFF3EE0C2),
+                color = Color(0xFFFF4D57),
                 strokeWidth = 3.dp,
             )
         }
         error?.let { message ->
             Box(
-                Modifier.fillMaxSize().background(Color(0xFF05070C)),
+                Modifier.fillMaxSize().background(Color(0xFF050507)),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(

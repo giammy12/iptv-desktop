@@ -1,3 +1,5 @@
 package it.costanzo.iptv.util
 
-expect fun nowMillis(): Long
+import kotlinx.datetime.Clock
+
+fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
