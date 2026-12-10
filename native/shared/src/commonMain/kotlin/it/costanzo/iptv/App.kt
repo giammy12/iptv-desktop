@@ -70,6 +70,7 @@ import it.costanzo.iptv.m3u.parseM3uEpgUrl
 import it.costanzo.iptv.model.Channel
 import it.costanzo.iptv.model.Programme
 import it.costanzo.iptv.player.NativeVideoPlayer
+import it.costanzo.iptv.util.nowMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,13 +108,13 @@ fun App(
             var loading by remember { mutableStateOf(false) }
             var error by remember { mutableStateOf("") }
             var selected by remember { mutableStateOf<Channel?>(null) }
-            var now by remember { mutableStateOf(System.currentTimeMillis()) }
+            var now by remember { mutableStateOf(nowMillis()) }
             val scope = rememberCoroutineScope()
 
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(30_000)
-                    now = System.currentTimeMillis()
+                    now = nowMillis()
                 }
             }
 
