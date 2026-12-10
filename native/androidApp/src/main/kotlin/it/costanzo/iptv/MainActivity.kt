@@ -14,8 +14,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             App(
                 initialUrl = preferences.getString("playlist", null),
+                initialFavorites = preferences.getStringSet("favorites", emptySet())?.toSet() ?: emptySet(),
                 onPlaylistLoaded = { url ->
                     preferences.edit().putString("playlist", url).apply()
+                },
+                onFavoritesChanged = { favorites ->
+                    preferences.edit().putStringSet("favorites", favorites).apply()
                 },
             )
         }
