@@ -89,6 +89,10 @@ private val CostanzoColors = darkColorScheme(
 private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
 private const val FAVORITES_GROUP = "__favorites"
+private const val ALL_GROUP = "__all"
+
+private val ADULT = Regex("(adult|adulti|xxx|porn|erotic|erotico|sex|private|hustler|penthouse|dorcel|18\\+)", RegexOption.IGNORE_CASE)
+private fun Channel.isAdult(): Boolean = ADULT.containsMatchIn(group) || ADULT.containsMatchIn(name)
 
 @Composable
 fun App(
@@ -216,13 +220,15 @@ private fun LiveScreen(
     onChangeList: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val groups = remember(channels, favorites) {
+    val safeChannels = remember(channels) { channels.filterNot { it.isAdult() } }
+    val groups = remember(safeChannels, favorites) {
         buildList {
-            if (favorites.isNotEmpty()) add(FAVORITES_GROUP to channels.filter { it.id in favorites })
-            addAll(channels.groupBy { it.group }.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value })
+            if (favorites.isNotEmpty()) add(FAVORITES_GROUP to safeChannels.filter { it.id in favorites })
+            add(ALL_GROUP to safeChannels)
+            addAll(safeChannels.groupBy { it.group }.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value })
         }
     }
-    var group by remember(channels, favorites) {
+    var group by remember(safeChannels, favorites) {
         mutableStateOf(groups.firstOrNull { it.first != FAVORITES_GROUP }?.first ?: groups.firstOrNull()?.first.orEmpty())
     }
     LaunchedEffect(groups) {
@@ -230,14 +236,15 @@ private fun LiveScreen(
             group = groups.firstOrNull { it.first != FAVORITES_GROUP }?.first ?: groups.firstOrNull()?.first.orEmpty()
         }
     }
-    val visible = remember(channels, group, favorites, query) {
+    val visible = remember(safeChannels, group, favorites, query) {
         val normalized = query.trim().lowercase()
         when {
-            normalized.isNotBlank() -> channels.filter {
+            normalized.isNotBlank() -> safeChannels.filter {
                 it.name.lowercase().contains(normalized) || it.group.lowercase().contains(normalized)
             }
-            group == FAVORITES_GROUP -> channels.filter { it.id in favorites }
-            else -> channels.filter { it.group == group }
+            group == FAVORITES_GROUP -> safeChannels.filter { it.id in favorites }
+            group == ALL_GROUP -> safeChannels
+            else -> safeChannels.filter { it.group == group }
         }
     }
     val firstFocus = remember { FocusRequester() }
@@ -267,7 +274,11 @@ private fun LiveScreen(
                     LazyColumn(Modifier.width(230.dp).fillMaxSize().padding(horizontal = 12.dp)) {
                         items(groups) { (name, list) ->
                             GroupItem(
-                                name = if (name == FAVORITES_GROUP) "★ Preferiti" else name,
+                                name = when (name) {
+                                    FAVORITES_GROUP -> "★ Preferiti"
+                                    ALL_GROUP -> "Tutte"
+                                    else -> name
+                                },
                                 count = list.size,
                                 selected = name == group,
                             ) { group = name }
@@ -279,7 +290,11 @@ private fun LiveScreen(
                         LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                             items(groups) { (name, list) ->
                                 GroupChip(
-                                    name = if (name == FAVORITES_GROUP) "★ Preferiti" else name,
+                                    name = when (name) {
+                                        FAVORITES_GROUP -> "★ Preferiti"
+                                        ALL_GROUP -> "Tutte"
+                                        else -> name
+                                    },
                                     selected = name == group,
                                 ) { group = name }
                                 Spacer(Modifier.width(8.dp))
