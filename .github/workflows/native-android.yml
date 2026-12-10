@@ -1,0 +1,33 @@
+name: Native Android (TV + phone)
+
+on:
+  push:
+    branches: [native, main]
+    paths: ['native/**', '.github/workflows/native-android.yml']
+  pull_request:
+    paths: ['native/**']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+      - name: Build debug APK
+        working-directory: native
+        run: |
+          chmod +x gradlew
+          ./gradlew :androidApp:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: costanzo-iptv-android
+          path: native/androidApp/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

@@ -1,0 +1,26 @@
+name: Native desktop (installer)
+
+on:
+  push:
+    branches: [native, main]
+    paths: ['native/**', '.github/workflows/native-desktop.yml']
+  pull_request:
+    paths: ['native/**']
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build MSI
+        working-directory: native
+        run: .\gradlew.bat :desktopApp:packageMsi --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: costanzo-iptv-desktop-windows
+          path: native/desktopApp/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error

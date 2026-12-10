@@ -1,0 +1,35 @@
+name: Native iOS (unsigned IPA)
+
+on:
+  push:
+    branches: [native, main]
+    paths: ['native/**', '.github/workflows/native-ios.yml']
+  pull_request:
+    paths: ['native/**']
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build unsigned app
+        working-directory: native/iosApp
+        run: |
+          chmod +x ../gradlew
+          xcodebuild -project iosApp.xcodeproj -target iosApp -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -r ../CostanzoIPTV-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: costanzo-iptv-ios-unsigned
+          path: native/iosApp/CostanzoIPTV-unsigned.ipa
+          if-no-files-found: error
