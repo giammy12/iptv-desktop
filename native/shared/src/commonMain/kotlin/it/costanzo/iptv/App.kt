@@ -77,7 +77,7 @@ private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
 
 @Composable
-fun App() {
+fun App(initialUrl: String? = null, onPlaylistLoaded: (String) -> Unit = {}) {
     MaterialTheme(colorScheme = CostanzoColors) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val client = remember { HttpClient { install(HttpTimeout) { requestTimeoutMillis = 30_000 } } }
@@ -99,6 +99,7 @@ fun App() {
                         val parsed = parseM3u(text, url.trim())
                         channels = parsed
                         selected = null
+                        onPlaylistLoaded(url.trim())
                     } catch (reason: Exception) {
                         error = reason.message ?: "Impossibile caricare la lista"
                     } finally {
@@ -107,10 +108,14 @@ fun App() {
                 }
             }
 
+            LaunchedEffect(initialUrl) {
+                if (!initialUrl.isNullOrBlank() && channels.isEmpty() && !loading) load(initialUrl)
+            }
+
             if (selected != null) {
                 PlayerScreen(channel = selected!!, onClose = { selected = null })
             } else if (channels.isEmpty()) {
-                ImportScreen(loading = loading, error = error, onLoad = ::load)
+                ImportScreen(initialUrl = initialUrl.orEmpty(), loading = loading, error = error, onLoad = ::load)
             } else {
                 LiveScreen(channels = channels, onPlay = { selected = it }, onChangeList = { channels = emptyList() })
             }
@@ -119,8 +124,8 @@ fun App() {
 }
 
 @Composable
-private fun ImportScreen(loading: Boolean, error: String, onLoad: (String) -> Unit) {
-    var url by remember { mutableStateOf("") }
+private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, onLoad: (String) -> Unit) {
+    var url by remember { mutableStateOf(initialUrl) }
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("COSTANZO", style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
