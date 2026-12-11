@@ -13,12 +13,12 @@ import platform.UIKit.UIInterfaceOrientationPortrait
 actual fun LandscapePlayer() {
     DisposableEffect(Unit) {
         UIDevice.currentDevice.setValue(
-            NSNumber.numberWithLong(UIInterfaceOrientationLandscapeRight),
+            NSNumber.numberWithInt(UIInterfaceOrientationLandscapeRight.toInt()),
             forKey = "orientation",
         )
         onDispose {
             UIDevice.currentDevice.setValue(
-                NSNumber.numberWithLong(UIInterfaceOrientationPortrait),
+                NSNumber.numberWithInt(UIInterfaceOrientationPortrait.toInt()),
                 forKey = "orientation",
             )
         }
