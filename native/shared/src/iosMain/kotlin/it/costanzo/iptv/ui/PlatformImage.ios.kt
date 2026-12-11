@@ -13,7 +13,8 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.get
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -22,22 +23,22 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Image as SkiaImage
-import platform.CoreFoundation.CFDataGetBytePtr
-import platform.CoreFoundation.CFDataGetLength
-import platform.CoreFoundation.CFRelease
+import platform.CoreGraphics.CGBitmapContextCreate
+import platform.CoreGraphics.CGBitmapContextGetData
 import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
-import platform.CoreGraphics.CGDataProviderCopyData
+import platform.CoreGraphics.CGColorSpaceRelease
+import platform.CoreGraphics.CGContextDrawImage
+import platform.CoreGraphics.CGContextRelease
 import platform.CoreGraphics.CGImageAlphaInfo
-import platform.CoreGraphics.CGImageCreateCopyWithColorSpace
-import platform.CoreGraphics.CGImageGetAlphaInfo
-import platform.CoreGraphics.CGImageGetBytesPerRow
-import platform.CoreGraphics.CGImageGetDataProvider
 import platform.CoreGraphics.CGImageGetHeight
 import platform.CoreGraphics.CGImageGetWidth
+import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.kCGBitmapByteOrder32Big
 import platform.Foundation.NSData
 import platform.Foundation.NSURL
 import platform.Foundation.create
 import platform.UIKit.UIImage
+import platform.posix.memcpy
 
 private val imageSemaphore = Semaphore(4)
 
@@ -79,49 +80,53 @@ private fun decodeImage(url: String): ImageBitmap? {
     return uiImage.toImageBitmap()
 }
 
+/**
+ * Decodifica con ImageIO/CoreGraphics (mai Skia): VLCKit esporta i simboli libpng/libjpeg
+ * e finirebbero per sovrascrivere quelli di Skia, come nel crash SIGBUS precedente.
+ * Il disegno in un CGBitmapContext dedicato garantisce sempre RGBA 8888 premoltiplicato,
+ * qualunque sia il formato dell'immagine (PNG, JPEG, WebP, HEIC, palette, scala di grigi).
+ */
 @OptIn(ExperimentalForeignApi::class)
 private fun UIImage.toImageBitmap(): ImageBitmap? {
-    val imageRef = CGImageCreateCopyWithColorSpace(this.CGImage, CGColorSpaceCreateDeviceRGB()) ?: return null
-    val width = CGImageGetWidth(imageRef).toInt()
-    val height = CGImageGetHeight(imageRef).toInt()
-    if (width <= 0 || height <= 0) {
-        CFRelease(imageRef)
-        return null
-    }
-    val bytesPerRow = CGImageGetBytesPerRow(imageRef).toInt()
-    val data = CGDataProviderCopyData(CGImageGetDataProvider(imageRef)) ?: run {
-        CFRelease(imageRef)
-        return null
-    }
-    val bytePointer = CFDataGetBytePtr(data)
-    val length = CFDataGetLength(data).toInt()
-    if (bytePointer == null || length <= 0) {
-        CFRelease(data)
-        CFRelease(imageRef)
+    val cgImage = this.CGImage ?: return null
+    val width = CGImageGetWidth(cgImage).toInt()
+    val height = CGImageGetHeight(cgImage).toInt()
+    if (width <= 0 || height <= 0) return null
+
+    val bytesPerRow = width * 4
+    val colorSpace = CGColorSpaceCreateDeviceRGB()
+    val context = CGBitmapContextCreate(
+        data = null,
+        width = width.toULong(),
+        height = height.toULong(),
+        bitsPerComponent = 8u,
+        bytesPerRow = bytesPerRow.toULong(),
+        space = colorSpace,
+        bitmapInfo = CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value or kCGBitmapByteOrder32Big,
+    )
+    CGColorSpaceRelease(colorSpace)
+    if (context == null) return null
+
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble()), cgImage)
+    val raw = CGBitmapContextGetData(context)
+    if (raw == null) {
+        CGContextRelease(context)
         return null
     }
 
-    val alphaType = when (CGImageGetAlphaInfo(imageRef)) {
-        CGImageAlphaInfo.kCGImageAlphaPremultipliedFirst,
-        CGImageAlphaInfo.kCGImageAlphaPremultipliedLast -> ColorAlphaType.PREMUL
-        CGImageAlphaInfo.kCGImageAlphaFirst,
-        CGImageAlphaInfo.kCGImageAlphaLast -> ColorAlphaType.UNPREMUL
-        CGImageAlphaInfo.kCGImageAlphaNone,
-        CGImageAlphaInfo.kCGImageAlphaNoneSkipFirst,
-        CGImageAlphaInfo.kCGImageAlphaNoneSkipLast -> ColorAlphaType.OPAQUE
-        else -> ColorAlphaType.UNKNOWN
+    val total = bytesPerRow * height
+    val bytes = ByteArray(total)
+    bytes.usePinned { pinned ->
+        memcpy(pinned.addressOf(0), raw, total.toULong())
     }
-
-    val bytes = ByteArray(length) { index -> bytePointer[index].toByte() }
-    CFRelease(data)
-    CFRelease(imageRef)
+    CGContextRelease(context)
 
     return SkiaImage.makeRaster(
         imageInfo = ImageInfo(
             width = width,
             height = height,
-            colorType = ColorType.BGRA_8888,
-            alphaType = alphaType,
+            colorType = ColorType.RGBA_8888,
+            alphaType = ColorAlphaType.PREMUL,
         ),
         bytes = bytes,
         rowBytes = bytesPerRow,
