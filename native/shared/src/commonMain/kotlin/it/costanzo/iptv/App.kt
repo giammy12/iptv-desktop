@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -122,6 +124,7 @@ import it.costanzo.iptv.model.Channel
 import it.costanzo.iptv.model.MediaCard
 import it.costanzo.iptv.model.MediaType
 import it.costanzo.iptv.model.Programme
+import it.costanzo.iptv.player.LandscapePlayer
 import it.costanzo.iptv.player.NativeVideoPlayer
 import it.costanzo.iptv.player.VodStream
 import it.costanzo.iptv.player.resolveVodStream
@@ -636,11 +639,43 @@ private fun MainShell(
     val homeListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxWidth < 700.dp
         val wide = maxWidth >= 900.dp
+        if (compact) {
+            MobileMain(
+                channels = channels,
+                favorites = favorites,
+                currentFor = currentFor,
+                movies = movies,
+                series = series,
+                movieGenres = movieGenres,
+                seriesGenres = seriesGenres,
+                vodLoading = vodLoading,
+                tmdb = tmdb,
+                continueItems = continueItems,
+                tab = tab,
+                group = group,
+                query = query,
+                playlistUrl = playlistUrl,
+                loading = loading,
+                accountMessage = accountMessage,
+                onTab = onTab,
+                onGroup = onGroup,
+                onPlay = onPlay,
+                onFavorite = onFavorite,
+                onOpenMedia = onOpenMedia,
+                onPlayMedia = onPlayMedia,
+                onResume = onResume,
+                onQuery = onQuery,
+                onRefresh = onRefresh,
+                onChangeList = onChangeList,
+                onQr = onQr,
+            )
+        } else {
         Row(Modifier.fillMaxSize()) {
             if (wide) Rail(tab, onTab, onChangeList)
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (!wide) MobileNav(tab, onTab)
+                if (!wide && !compact) MobileNav(tab, onTab)
                 TopSearchBar(
                     query = query,
                     onOpenSearch = { onTab(Tab.SEARCH) },
@@ -648,7 +683,8 @@ private fun MainShell(
                     accountActive = tab == Tab.ACCOUNT,
                     onAccount = { onTab(Tab.ACCOUNT) },
                 )
-                when (tab) {
+                Box(Modifier.weight(1f)) {
+                    when (tab) {
                     Tab.HOME -> HomeContent(
                         channels = channels,
                         favorites = favorites,
@@ -717,7 +753,9 @@ private fun MainShell(
                 }
             }
         }
+        }
     }
+}
 }
 
 @Composable
@@ -1740,10 +1778,13 @@ private fun MediaDetailScreen(
         }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF0050507), Color(0xCC050507), Color(0xF0050507)))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99050507), Ink))))
-        Column(
-            Modifier.fillMaxSize().verticalScroll(scrollState)
-                .padding(horizontal = 42.dp, vertical = 26.dp),
-        ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxWidth < 700.dp
+            Column(
+                Modifier.fillMaxSize().verticalScroll(scrollState)
+                    .statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = if (compact) 18.dp else 42.dp, vertical = 26.dp),
+            ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
                     onClick = onClose,
@@ -1760,9 +1801,9 @@ private fun MediaDetailScreen(
                     letterSpacing = 2.4.sp,
                 )
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (compact) 4.dp else 20.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                if (media.poster != null) {
+                if (!compact && media.poster != null) {
                     AsyncImage(
                         model = media.poster,
                         contentDescription = media.title,
@@ -1771,7 +1812,7 @@ private fun MediaDetailScreen(
                     )
                     Spacer(Modifier.width(20.dp))
                 }
-                Column(Modifier.widthIn(max = 760.dp)) {
+                Column(Modifier.widthIn(max = 760.dp).then(if (compact) Modifier.fillMaxWidth() else Modifier)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         media.year?.let {
                             Text(it, color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -1808,7 +1849,7 @@ private fun MediaDetailScreen(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(media.title, color = TextMain, fontSize = 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(media.title, color = TextMain, fontSize = if (compact) 27.sp else 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     info?.genres?.takeIf { it.isNotEmpty() }?.let { genres ->
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1940,6 +1981,7 @@ private fun MediaDetailScreen(
             }
             Spacer(Modifier.height(20.dp))
         }
+        }
     }
 }
 
@@ -2023,6 +2065,7 @@ private fun VodPlayerScreen(
             cookie = playback.stream.cookie,
         )
     }
+    LandscapePlayer()
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var fraction by remember(playback) { mutableStateOf(0f) }
         NativeVideoPlayer(
@@ -2035,7 +2078,7 @@ private fun VodPlayerScreen(
             },
         )
         Box(
-            Modifier.fillMaxWidth().height(170.dp)
+            Modifier.fillMaxWidth().height(170.dp).statusBarsPadding()
                 .background(Brush.verticalGradient(listOf(Color(0xE605070C), Color(0x6605070C), Color.Transparent))),
         ) {
             Row(Modifier.padding(horizontal = 24.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2321,11 +2364,551 @@ private fun ImportScreen(initialUrl: String, loading: Boolean, error: String, on
 }
 
 @Composable
+private fun MobileMain(
+    channels: List<Channel>,
+    favorites: Set<String>,
+    currentFor: (Channel) -> Programme?,
+    movies: List<MediaCard>,
+    series: List<MediaCard>,
+    movieGenres: List<Genre>,
+    seriesGenres: List<Genre>,
+    vodLoading: Boolean,
+    tmdb: TmdbClient,
+    continueItems: List<WatchItem>,
+    tab: Tab,
+    group: String,
+    query: String,
+    playlistUrl: String,
+    loading: Boolean,
+    accountMessage: String,
+    onTab: (Tab) -> Unit,
+    onGroup: (String) -> Unit,
+    onPlay: (Channel) -> Unit,
+    onFavorite: (String) -> Unit,
+    onOpenMedia: (MediaCard) -> Unit,
+    onPlayMedia: (MediaCard) -> Unit,
+    onResume: (WatchItem) -> Unit,
+    onQuery: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onChangeList: () -> Unit,
+    onQr: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        MobileTopBar(
+            query = query,
+            accountActive = tab == Tab.ACCOUNT,
+            onSearch = { onTab(Tab.SEARCH) },
+            onAccount = { onTab(Tab.ACCOUNT) },
+        )
+        Box(Modifier.weight(1f)) {
+            when (tab) {
+                Tab.HOME -> MobileHome(
+                    channels = channels,
+                    favorites = favorites,
+                    currentFor = currentFor,
+                    movies = movies,
+                    series = series,
+                    continueItems = continueItems,
+                    onPlay = onPlay,
+                    onFavorite = onFavorite,
+                    onOpenMedia = onOpenMedia,
+                    onPlayMedia = onPlayMedia,
+                    onResume = onResume,
+                    onSeeAll = { onTab(Tab.LIVE) },
+                )
+                Tab.LIVE -> MobileLive(channels, favorites, group, currentFor, onPlay, onFavorite, onGroup)
+                Tab.MOVIES -> MobileCatalog("Film", "CINEMA A CASA", MediaType.MOVIE, tmdb, movies, movieGenres, vodLoading, onOpenMedia)
+                Tab.SERIES -> MobileCatalog("Serie TV", "MARATONE", MediaType.TV, tmdb, series, seriesGenres, vodLoading, onOpenMedia)
+                Tab.SEARCH -> SearchContent(
+                    channels = channels,
+                    favorites = favorites,
+                    currentFor = currentFor,
+                    movies = movies,
+                    series = series,
+                    query = query,
+                    onQuery = onQuery,
+                    tmdb = tmdb,
+                    onPlay = onPlay,
+                    onFavorite = onFavorite,
+                    onOpenMedia = onOpenMedia,
+                )
+                Tab.CONTINUE -> MobileContinue(continueItems, onResume)
+                Tab.LIST -> MobileFavorites(channels, favorites, currentFor, onPlay, onFavorite)
+                Tab.ACCOUNT -> MobileAccount(
+                    playlistUrl = playlistUrl,
+                    channelCount = channels.size,
+                    favoriteCount = favorites.size,
+                    continueCount = continueItems.size,
+                    loading = loading,
+                    message = accountMessage,
+                    onRefresh = onRefresh,
+                    onChangeList = onChangeList,
+                    onQr = onQr,
+                )
+            }
+        }
+        MobileBottomBar(tab, onTab)
+    }
+}
+
+@Composable
+private fun MobileTopBar(
+    query: String,
+    accountActive: Boolean,
+    onSearch: () -> Unit,
+    onAccount: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(999.dp))
+                .background(Panel).border(1.dp, Line, RoundedCornerShape(999.dp))
+                .clickable(onClick = onSearch).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.Search, contentDescription = "Cerca", tint = TextMuted, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                query.ifBlank { "Cerca canali, film e serie…" },
+                color = if (query.isBlank()) TextMuted else TextMain,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier.size(36.dp).clip(CircleShape)
+                .background(if (accountActive) Panel2 else Panel)
+                .border(1.dp, if (accountActive) Teal else Line, CircleShape)
+                .clickable(onClick = onAccount),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Default.Person, contentDescription = "Account", tint = TextMain, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun MobileBottomBar(tab: Tab, onTab: (Tab) -> Unit) {
+    val items = listOf(
+        NavItem(Tab.HOME, "Home", Icons.Default.Home),
+        NavItem(Tab.LIVE, "Dirette", Icons.Default.LiveTv),
+        NavItem(Tab.MOVIES, "Film", Icons.Default.Movie),
+        NavItem(Tab.SERIES, "Serie", Icons.Default.Tv),
+        NavItem(Tab.LIST, "Lista", Icons.Default.Bookmark),
+    )
+    Row(
+        Modifier.fillMaxWidth().background(Panel).navigationBarsPadding().padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEach { item ->
+            val active = tab == item.tab
+            Column(
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable { onTab(item.tab) }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Icon(item.icon, contentDescription = item.label, tint = if (active) Teal else TextMuted, modifier = Modifier.size(22.dp))
+                Text(item.label, color = if (active) Teal else TextMuted, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileHome(
+    channels: List<Channel>,
+    favorites: Set<String>,
+    currentFor: (Channel) -> Programme?,
+    movies: List<MediaCard>,
+    series: List<MediaCard>,
+    continueItems: List<WatchItem>,
+    onPlay: (Channel) -> Unit,
+    onFavorite: (String) -> Unit,
+    onOpenMedia: (MediaCard) -> Unit,
+    onPlayMedia: (MediaCard) -> Unit,
+    onResume: (WatchItem) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    val featured = movies.firstOrNull()
+    val liveShelf = remember(channels) { mixChannels(channels, 12) }
+    val mixed = remember(movies, series) { mixMedia(movies, series, 12) }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { MobileHero(featured, onPlayMedia, onOpenMedia) }
+        if (continueItems.isNotEmpty()) item { MobileContinueShelf(continueItems.take(12), onResume) }
+        if (liveShelf.isNotEmpty()) item { MobileLiveShelf("Dirette", liveShelf, currentFor, onPlay, onSeeAll) }
+        if (mixed.isNotEmpty()) item { MobilePosterShelf("Film e Serie", mixed, onOpenMedia) }
+        if (movies.isNotEmpty()) item { MobilePosterShelf("Film", movies.take(14), onOpenMedia) }
+        if (series.isNotEmpty()) item { MobilePosterShelf("Serie", series.take(14), onOpenMedia) }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun MobileHero(media: MediaCard?, onPlay: (MediaCard) -> Unit, onDetails: (MediaCard) -> Unit) {
+    Box(Modifier.fillMaxWidth().height(260.dp).background(Brush.linearGradient(listOf(Color(0xFF2A0A0D), Ink)))) {
+        if (media != null) {
+            AsyncImage(
+                model = media.backdrop ?: media.poster,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alpha = 0.8f,
+            )
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x11050507), Color(0x66050507), Ink))))
+        Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("IN EVIDENZA", color = Teal, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 2.2.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(if (media?.mediaType == MediaType.TV) "SERIE" else "FILM", color = TextMuted, fontSize = 10.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                media?.title ?: "Costanzo IPTV",
+                color = TextMain,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                media?.year?.let { Text(it, color = TextMuted, fontSize = 11.sp) }
+                media?.rating?.let {
+                    Icon(Icons.Default.Star, null, tint = Gold, modifier = Modifier.size(11.dp))
+                    Text(ratingLabel(it), color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (media != null) {
+                    GradientButton("Riproduci") { onPlay(media) }
+                    PillButton("Dettagli", Icons.Default.Info) { onDetails(media) }
+                } else {
+                    Text("Carico il catalogo…", color = TextMuted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobilePosterShelf(title: String, items: List<MediaCard>, onOpen: (MediaCard) -> Unit) {
+    Column(Modifier.padding(top = 16.dp)) {
+        Text(title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+        Spacer(Modifier.height(8.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            lazyItems(items) { media -> MediaPosterTile(media, Modifier.width(110.dp)) { onOpen(media) } }
+        }
+    }
+}
+
+@Composable
+private fun MobileContinueShelf(items: List<WatchItem>, onResume: (WatchItem) -> Unit) {
+    Column(Modifier.padding(top = 16.dp)) {
+        Text("Continua a guardare", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp))
+        Spacer(Modifier.height(8.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            lazyItems(items) { item -> ContinueCard(item, Modifier.width(108.dp)) { onResume(item) } }
+        }
+    }
+}
+
+@Composable
+private fun MobileLiveShelf(
+    title: String,
+    channels: List<Channel>,
+    currentFor: (Channel) -> Programme?,
+    onPlay: (Channel) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    Column(Modifier.padding(top = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onSeeAll) { Text("Tutte", color = TextMuted, fontSize = 11.sp) }
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            lazyItems(channels) { channel ->
+                MobileChannelCard(channel, currentFor(channel), Modifier.width(150.dp)) { onPlay(channel) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileChannelCard(channel: Channel, current: Programme?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF1B1216), Color(0xFF070708))))
+                .clickable(onClick = onClick),
+        ) {
+            if (channel.logo != null) {
+                AsyncImage(
+                    model = channel.logo,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+            Row(Modifier.align(Alignment.TopStart).padding(6.dp)) { LiveBadge() }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(channel.name, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(current?.title ?: channel.group, color = TextMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun MobileLive(
+    channels: List<Channel>,
+    favorites: Set<String>,
+    selectedGroup: String,
+    currentFor: (Channel) -> Programme?,
+    onPlay: (Channel) -> Unit,
+    onFavorite: (String) -> Unit,
+    onGroup: (String) -> Unit,
+) {
+    val groups = remember(channels) { buildGroups(channels, favorites, false) }
+    val visible = when (selectedGroup) {
+        ALL_GROUP -> channels
+        EVENT_GROUP -> channels.filter { it.isEvent() }
+        else -> channels.filter { it.group == selectedGroup }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Text("Dirette", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp))
+        Text("${visible.size} canali", color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        Spacer(Modifier.height(8.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            lazyItems(groups) { (name, list) ->
+                Focusable(Modifier, RoundedCornerShape(999.dp), name == selectedGroup, { onGroup(name) }) {
+                    Text("${groupLabel(name)} (${list.size})", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        LazyColumn(Modifier.weight(1f)) {
+            lazyItems(visible) { channel ->
+                MobileChannelRow(channel, currentFor(channel), channel.id in favorites, { onFavorite(channel.id) }, { onPlay(channel) })
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileChannelRow(
+    channel: Channel,
+    current: Programme?,
+    favorite: Boolean,
+    onFavorite: () -> Unit,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(width = 62.dp, height = 40.dp).clip(RoundedCornerShape(8.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF1B1216), Color(0xFF070708)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (channel.logo != null) {
+                AsyncImage(model = channel.logo, contentDescription = null, modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LiveBadge()
+                Spacer(Modifier.width(4.dp))
+                Text(channel.name, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(current?.title ?: channel.group, color = TextMuted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            current?.let {
+                Text("${timeLabel(it.start)} · ${timeLabel(it.stop)}", color = Color(0xFF7F8798), fontSize = 9.sp)
+            }
+        }
+        IconButton(onClick = onFavorite, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Default.Star, null, tint = if (favorite) Gold else Color(0x66FFFFFF), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun MobileCatalog(
+    title: String,
+    eyebrow: String,
+    type: MediaType,
+    tmdb: TmdbClient,
+    initial: List<MediaCard>,
+    genres: List<Genre>,
+    loading: Boolean,
+    onOpen: (MediaCard) -> Unit,
+) {
+    var selectedGenre by remember(type) { mutableStateOf<Int?>(null) }
+    var items by remember(type) { mutableStateOf(initial) }
+    var page by remember(type) { mutableStateOf(1) }
+    var busy by remember(type) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(initial) { if (initial.isNotEmpty() && items.isEmpty()) items = initial }
+
+    fun load(nextPage: Int, genre: Int?, replace: Boolean) {
+        busy = true
+        scope.launch {
+            val result = runCatching {
+                if (genre == null) tmdb.popular(type, nextPage) else tmdb.discover(type, genre, nextPage)
+            }.getOrDefault(emptyList())
+            if (result.isNotEmpty()) {
+                items = if (replace) result else (items + result).distinctBy { it.id }
+                page = nextPage
+            }
+            busy = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text(eyebrow, color = Teal, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 2.2.sp)
+                Text(title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                Text("${items.size} titoli", color = TextMuted, fontSize = 11.sp)
+            }
+            if (items.isNotEmpty()) {
+                TextButton(onClick = { if (!busy) load(page + 1, selectedGenre, false) }) {
+                    Text(if (busy) "…" else "Altri", color = Teal, fontSize = 11.sp)
+                }
+            }
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            item {
+                Focusable(Modifier, RoundedCornerShape(999.dp), selectedGenre == null, {
+                    selectedGenre = null; items = emptyList(); page = 1; load(1, null, true)
+                }) { Text("Tutti", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+            }
+            lazyItems(genres) { genre ->
+                Focusable(Modifier, RoundedCornerShape(999.dp), selectedGenre == genre.id, {
+                    selectedGenre = genre.id; items = emptyList(); page = 1; load(1, genre.id, true)
+                }) { Text(genre.name, Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        when {
+            (loading || busy) && items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Teal) }
+            items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nessun titolo disponibile.", color = TextMuted) }
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                gridItems(items) { media -> MediaPosterTile(media) { onOpen(media) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileContinue(items: List<WatchItem>, onResume: (WatchItem) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Continua a guardare", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Black)
+        Text("${items.size} titoli", color = TextMuted, fontSize = 11.sp)
+        Spacer(Modifier.height(12.dp))
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nessun contenuto iniziato.", color = TextMuted) }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                gridItems(items) { item -> ContinueCard(item) { onResume(item) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileFavorites(
+    channels: List<Channel>,
+    favorites: Set<String>,
+    currentFor: (Channel) -> Programme?,
+    onPlay: (Channel) -> Unit,
+    onFavorite: (String) -> Unit,
+) {
+    val list = channels.filter { it.id in favorites }
+    Column(Modifier.fillMaxSize()) {
+        Text("La mia lista", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp))
+        Text("${list.size} canali", color = TextMuted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        Spacer(Modifier.height(6.dp))
+        if (list.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Nessun preferito.", color = TextMuted) }
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                lazyItems(list) { channel ->
+                    MobileChannelRow(channel, currentFor(channel), true, { onFavorite(channel.id) }, { onPlay(channel) })
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileAccount(
+    playlistUrl: String,
+    channelCount: Int,
+    favoriteCount: Int,
+    continueCount: Int,
+    loading: Boolean,
+    message: String,
+    onRefresh: () -> Unit,
+    onChangeList: () -> Unit,
+    onQr: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Il tuo account", color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Black)
+        Text("Lista, aggiornamenti e collegamento da telefono.", color = TextMuted, fontSize = 11.sp)
+        Spacer(Modifier.height(12.dp))
+        AccountCard("Lista collegata", Modifier.fillMaxWidth()) {
+            Text(playlistUrl.ifBlank { "Nessuna lista collegata" }, color = TextMain, fontSize = 11.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text("$channelCount canali · $favoriteCount preferiti · $continueCount in corso", color = TextMuted, fontSize = 10.5.sp)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GradientButton(if (loading) "Aggiorno…" else "Aggiorna", loading = loading) { if (!loading) onRefresh() }
+                PillButton("Cambia", Icons.Default.Edit, onChangeList)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        AccountCard("Collega da telefono", Modifier.fillMaxWidth()) {
+            Text("Apri il QR sul telefono, incolla il link M3U e invia.", color = TextMuted, fontSize = 11.5.sp)
+            Spacer(Modifier.height(12.dp))
+            GradientButton("Mostra QR") { onQr() }
+        }
+        if (message.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(message, color = Teal, fontSize = 11.5.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        Text("Costanzo IPTV 1.0.0", color = TextMuted, fontSize = 10.sp)
+    }
+}
+
+@Composable
 private fun PlayerScreen(channel: Channel, current: Programme?, onClose: () -> Unit) {
+    LandscapePlayer()
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         NativeVideoPlayer(channel, Modifier.fillMaxSize())
         Box(
-            Modifier.fillMaxWidth().height(170.dp)
+            Modifier.fillMaxWidth().height(170.dp).statusBarsPadding()
                 .background(Brush.verticalGradient(listOf(Color(0xE605070C), Color(0x6605070C), Color.Transparent))),
         ) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 18.dp)) {
