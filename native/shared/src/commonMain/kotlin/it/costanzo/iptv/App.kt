@@ -136,6 +136,7 @@ import it.costanzo.iptv.tmdb.TmdbClient
 import it.costanzo.iptv.tmdb.TmdbDetail
 import it.costanzo.iptv.tmdb.TmdbEpisode
 import it.costanzo.iptv.tmdb.TmdbSeason
+import it.costanzo.iptv.ui.allowRemoteImage
 import it.costanzo.iptv.ui.QrCode
 import it.costanzo.iptv.util.PlatformBackHandler
 import it.costanzo.iptv.util.nowMillis
@@ -994,7 +995,7 @@ private fun MovieHero(
     ) {
         Crossfade(targetState = media?.backdrop ?: media?.poster, label = "heroBackdrop") { image ->
             if (image != null) {
-                AsyncImage(
+                NetImage(
                     model = image,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
@@ -1163,7 +1164,7 @@ private fun ContinueCard(item: WatchItem, modifier: Modifier = Modifier, onClick
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         ) {
             if (item.media.poster != null) {
-                AsyncImage(
+                NetImage(
                     model = item.media.poster,
                     contentDescription = item.media.title,
                     modifier = Modifier.fillMaxSize(),
@@ -1318,7 +1319,7 @@ private fun MediaPosterTile(media: MediaCard, modifier: Modifier = Modifier, onC
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         if (media.poster != null) {
-            AsyncImage(
+            NetImage(
                 model = media.poster,
                 contentDescription = media.title,
                 modifier = Modifier.fillMaxSize(),
@@ -1775,7 +1776,7 @@ private fun MediaDetailScreen(
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         if (media.backdrop != null) {
-            AsyncImage(
+            NetImage(
                 model = media.backdrop,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
@@ -1811,7 +1812,7 @@ private fun MediaDetailScreen(
             Spacer(Modifier.height(if (compact) 4.dp else 20.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 if (!compact && media.poster != null) {
-                    AsyncImage(
+                    NetImage(
                         model = media.poster,
                         contentDescription = media.title,
                         modifier = Modifier.width(132.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)),
@@ -1905,7 +1906,7 @@ private fun MediaDetailScreen(
                             lazyItems(cast.take(8)) { person ->
                                 Column(Modifier.width(78.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     if (person.profilePath != null) {
-                                        AsyncImage(
+                                        NetImage(
                                             model = "https://image.tmdb.org/t/p/w185${person.profilePath}",
                                             contentDescription = person.name,
                                             modifier = Modifier.size(46.dp).clip(CircleShape),
@@ -2007,7 +2008,7 @@ private fun EpisodeCard(episode: TmdbEpisode, selected: Boolean, onClick: () -> 
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         ) {
             if (episode.stillPath != null) {
-                AsyncImage(
+                NetImage(
                     model = "https://image.tmdb.org/t/p/w300${episode.stillPath}",
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
@@ -2131,7 +2132,7 @@ private fun ChannelTile(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         if (channel.logo != null) {
-            AsyncImage(
+            NetImage(
                 model = channel.logo,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize().padding(start = 26.dp, end = 26.dp, top = 14.dp, bottom = 48.dp),
@@ -2560,7 +2561,7 @@ private fun MobileHome(
 private fun MobileHero(media: MediaCard?, onPlay: (MediaCard) -> Unit, onDetails: (MediaCard) -> Unit) {
     Box(Modifier.fillMaxWidth().height(260.dp).background(Brush.linearGradient(listOf(Color(0xFF2A0A0D), Ink)))) {
         if (media != null) {
-            AsyncImage(
+            NetImage(
                 model = media.backdrop ?: media.poster,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
@@ -2657,7 +2658,7 @@ private fun MobileChannelCard(channel: Channel, current: Programme?, modifier: M
                 .clickable(onClick = onClick),
         ) {
             if (channel.logo != null) {
-                AsyncImage(
+                NetImage(
                     model = channel.logo,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
@@ -2727,7 +2728,7 @@ private fun MobileChannelRow(
             contentAlignment = Alignment.Center,
         ) {
             if (channel.logo != null) {
-                AsyncImage(model = channel.logo, contentDescription = null, modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
+                NetImage(model = channel.logo, contentDescription = null, modifier = Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -2906,6 +2907,25 @@ private fun MobileAccount(
         }
         Spacer(Modifier.weight(1f))
         Text("Costanzo IPTV 1.0.0", color = TextMuted, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun NetImage(
+    model: String?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Fit,
+    alpha: Float = 1f,
+) {
+    if (!model.isNullOrBlank() && allowRemoteImage(model)) {
+        AsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+            alpha = alpha,
+        )
     }
 }
 
