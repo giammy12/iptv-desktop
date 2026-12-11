@@ -124,6 +124,7 @@ import it.costanzo.iptv.model.Channel
 import it.costanzo.iptv.model.MediaCard
 import it.costanzo.iptv.model.MediaType
 import it.costanzo.iptv.model.Programme
+import it.costanzo.iptv.player.HandleExternalPlayerClose
 import it.costanzo.iptv.player.LandscapePlayer
 import it.costanzo.iptv.player.NativeVideoPlayer
 import it.costanzo.iptv.player.VodStream
@@ -536,6 +537,11 @@ fun App(
                         playbackError = ""
                     }
                 }
+            }
+
+            HandleExternalPlayerClose {
+                playback = null
+                selected = null
             }
 
             when {

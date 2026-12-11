@@ -16,14 +16,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install pods
+        working-directory: native/iosApp
+        run: pod install
+
       - name: Build unsigned app
         working-directory: native/iosApp
         run: |
           chmod +x ../gradlew
-          xcodebuild -project iosApp.xcodeproj -target iosApp -configuration Release -sdk iphoneos \
+          xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
-          SETTINGS=$(xcodebuild -project iosApp.xcodeproj -target iosApp -configuration Release -sdk iphoneos -showBuildSettings)
+          SETTINGS=$(xcodebuild -workspace iosApp.xcworkspace -scheme iosApp -configuration Release -sdk iphoneos -showBuildSettings)
           BUILD_DIR=$(echo "$SETTINGS" | grep ' BUILT_PRODUCTS_DIR =' | head -1 | cut -d= -f2- | xargs)
           PRODUCT=$(echo "$SETTINGS" | grep ' FULL_PRODUCT_NAME =' | head -1 | cut -d= -f2- | xargs)
           mkdir -p out/Payload
