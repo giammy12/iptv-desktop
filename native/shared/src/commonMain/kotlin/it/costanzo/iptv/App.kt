@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -73,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -630,6 +633,8 @@ private fun MainShell(
     onFavorite: (String) -> Unit,
     onChangeList: () -> Unit,
 ) {
+    val homeListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 900.dp
         Row(Modifier.fillMaxSize()) {
@@ -638,8 +643,8 @@ private fun MainShell(
                 if (!wide) MobileNav(tab, onTab)
                 TopSearchBar(
                     query = query,
-                    onQuery = onQuery,
-                    onSearch = { onTab(Tab.SEARCH) },
+                    onOpenSearch = { onTab(Tab.SEARCH) },
+                    onFocused = { scope.launch { homeListState.animateScrollToItem(0) } },
                     accountActive = tab == Tab.ACCOUNT,
                     onAccount = { onTab(Tab.ACCOUNT) },
                 )
@@ -657,6 +662,7 @@ private fun MainShell(
                         continueItems = continueItems,
                         onResume = onResume,
                         onChangeList = onChangeList,
+                        listState = homeListState,
                     ) {
                         onGroup(ALL_GROUP)
                         onTab(Tab.LIVE)
@@ -701,6 +707,7 @@ private fun MainShell(
                         movies = movies,
                         series = series,
                         query = query,
+                        onQuery = onQuery,
                         tmdb = tmdb,
                         onPlay = onPlay,
                         onFavorite = onFavorite,
@@ -716,8 +723,8 @@ private fun MainShell(
 @Composable
 private fun TopSearchBar(
     query: String,
-    onQuery: (String) -> Unit,
-    onSearch: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onFocused: () -> Unit,
     accountActive: Boolean,
     onAccount: () -> Unit,
 ) {
@@ -727,29 +734,19 @@ private fun TopSearchBar(
                 .clip(RoundedCornerShape(999.dp))
                 .background(Panel)
                 .border(1.dp, Line, RoundedCornerShape(999.dp))
+                .onFocusChanged { if (it.isFocused) onFocused() }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpenSearch)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Default.Search, null, tint = TextMuted, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = {
-                    onQuery(it)
-                    if (it.isNotBlank()) onSearch()
-                },
-                singleLine = true,
-                textStyle = TextStyle(color = TextMain, fontSize = 13.sp),
-                cursorBrush = SolidColor(Teal),
-                modifier = Modifier.weight(1f),
-                decorationBox = { inner ->
-                    Box {
-                        if (query.isEmpty()) {
-                            Text("Cerca canali, film e serie…", color = TextMuted, fontSize = 12.5.sp)
-                        }
-                        inner()
-                    }
-                },
+            Text(
+                query.ifBlank { "Cerca canali, film e serie…" },
+                color = if (query.isBlank()) TextMuted else TextMain,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         val interaction = remember { MutableInteractionSource() }
@@ -779,14 +776,26 @@ private fun Rail(tab: Tab, onTab: (Tab) -> Unit, onChangeList: () -> Unit) {
     ) {
         CostanzoLogo(36.dp)
         Text("IPTV", color = TextMain, fontSize = 8.5.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+        val windowFocused = LocalWindowInfo.current.isWindowFocused
+        val activeFocus = remember { FocusRequester() }
+        LaunchedEffect(tab, windowFocused) {
+            if (windowFocused) {
+                delay(180)
+                runCatching { activeFocus.requestFocus() }
+            }
+        }
         NAV_ITEMS.forEach { item ->
-            RailItem(item, tab == item.tab) { onTab(item.tab) }
+            RailItem(
+                item = item,
+                active = tab == item.tab,
+                modifier = if (tab == item.tab) Modifier.focusRequester(activeFocus) else Modifier,
+            ) { onTab(item.tab) }
         }
     }
 }
 
 @Composable
-private fun RailItem(item: NavItem, active: Boolean, onClick: () -> Unit) {
+private fun RailItem(item: NavItem, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) 1.03f else 1f, label = "railFocus")
@@ -801,7 +810,7 @@ private fun RailItem(item: NavItem, active: Boolean, onClick: () -> Unit) {
         else -> TextMuted
     }
     Box(
-        Modifier.fillMaxWidth().padding(vertical = 1.dp)
+        modifier.fillMaxWidth().padding(vertical = 1.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(11.dp))
             .background(background)
@@ -881,36 +890,13 @@ private fun HomeContent(
     continueItems: List<WatchItem>,
     onResume: (WatchItem) -> Unit,
     onChangeList: () -> Unit,
+    listState: LazyListState,
     onSeeAll: () -> Unit,
 ) {
     val liveRow = remember(channels) { mixChannels(channels, 10) }
     val mixed = remember(movies, series) { mixMedia(movies, series, 16) }
-    val heroFocus = remember { FocusRequester() }
-    val windowFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(Unit) {
-        repeat(4) { attempt ->
-            delay(250L + attempt * 250L)
-            runCatching { heroFocus.requestFocus() }
-        }
-    }
-    LaunchedEffect(movies.firstOrNull()?.id) {
-        if (movies.isNotEmpty()) {
-            repeat(3) { attempt ->
-                delay(300L + attempt * 300L)
-                runCatching { heroFocus.requestFocus() }
-            }
-        }
-    }
-    LaunchedEffect(windowFocused) {
-        if (windowFocused) {
-            repeat(2) { attempt ->
-                delay(150L + attempt * 220L)
-                runCatching { heroFocus.requestFocus() }
-            }
-        }
-    }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { MovieHero(movies, onOpenMedia, onPlayMedia, onChangeList, onSeeAll, heroFocus) }
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        item { MovieHero(movies, onOpenMedia, onPlayMedia, onChangeList, onSeeAll) }
         if (liveRow.isNotEmpty()) item { Shelf("Dirette", liveRow, favorites, currentFor, onPlay, onFavorite) }
         if (continueItems.isNotEmpty()) item { ContinueShelf(continueItems.take(12), onResume) }
         if (mixed.isNotEmpty()) item { MediaShelf("Film e Serie", mixed, onOpenMedia) }
@@ -945,7 +931,6 @@ private fun MovieHero(
     onPlayMedia: (MediaCard) -> Unit,
     onChangeList: () -> Unit,
     onSeeAll: () -> Unit,
-    focus: FocusRequester,
 ) {
     val items = remember(movies) { movies.take(6) }
     var index by remember(items) { mutableStateOf(0) }
@@ -1016,7 +1001,7 @@ private fun MovieHero(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (media != null) {
-                    GradientButton("Riproduci", Modifier.focusRequester(focus)) { onPlayMedia(media) }
+                    GradientButton("Riproduci") { onPlayMedia(media) }
                     PillButton("Dettagli", icon = Icons.Default.Info) { onOpenMedia(media) }
                 }
                 TextButton(onClick = onSeeAll) { Text("Tutte le dirette", color = TextMuted) }
@@ -1358,18 +1343,10 @@ private fun LiveContent(
     }
     val first = remember { FocusRequester() }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(selectedGroup) {
-        repeat(3) { attempt ->
-            delay(120L + attempt * 250L)
-            runCatching { first.requestFocus() }
-        }
-    }
     LaunchedEffect(selectedGroup, windowFocused) {
         if (windowFocused) {
-            repeat(2) { attempt ->
-                delay(150L + attempt * 220L)
-                runCatching { first.requestFocus() }
-            }
+            delay(160)
+            runCatching { first.requestFocus() }
         }
     }
 
@@ -1449,6 +1426,7 @@ private fun SearchContent(
     movies: List<MediaCard>,
     series: List<MediaCard>,
     query: String,
+    onQuery: (String) -> Unit,
     tmdb: TmdbClient,
     onPlay: (Channel) -> Unit,
     onFavorite: (String) -> Unit,
@@ -1488,8 +1466,19 @@ private fun SearchContent(
 
     Column(Modifier.fillMaxSize().padding(26.dp)) {
         Text("Cerca", color = TextMain, fontSize = 30.sp, fontWeight = FontWeight.Black)
+        Spacer(Modifier.height(10.dp))
+        val fieldFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { delay(180); runCatching { fieldFocus.requestFocus() } }
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            placeholder = { Text("Cerca canali, film e serie…") },
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().focusRequester(fieldFocus),
+        )
+        Spacer(Modifier.height(10.dp))
         Text(
-            if (normalized.isBlank()) "Scrivi nella barra di ricerca in alto." else "Risultati per “${query.trim()}”",
+            if (normalized.isBlank()) "Scrivi per cercare tra canali, film e serie." else "Risultati per “${query.trim()}”",
             color = TextMuted,
             fontSize = 12.sp,
         )
@@ -1695,6 +1684,7 @@ private fun MediaDetailScreen(
     var info by remember(media.id) { mutableStateOf<TmdbDetail?>(null) }
     var cast by remember(media.id) { mutableStateOf<List<TmdbCast>>(emptyList()) }
     val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
 
     LaunchedEffect(media.id) {
         related = runCatching { tmdb.recommendations(media.mediaType, media.id) }
@@ -1707,10 +1697,8 @@ private fun MediaDetailScreen(
 
     LaunchedEffect(media.id, windowFocused) {
         if (windowFocused) {
-            repeat(2) { attempt ->
-                delay(200L + attempt * 250L)
-                runCatching { focus.requestFocus() }
-            }
+            delay(220)
+            runCatching { focus.requestFocus() }
         }
     }
 
@@ -1753,11 +1741,16 @@ private fun MediaDetailScreen(
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xF0050507), Color(0xCC050507), Color(0xF0050507)))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99050507), Ink))))
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().verticalScroll(scrollState)
                 .padding(horizontal = 42.dp, vertical = 26.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onClose) { Text("‹ Indietro", color = TextMain) }
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier.focusRequester(focus).onFocusChanged {
+                        if (it.isFocused) scope.launch { scrollState.animateScrollTo(0) }
+                    },
+                ) { Text("‹ Indietro", color = TextMain) }
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (isTv) "SERIE TV" else "FILM",
@@ -1847,7 +1840,7 @@ private fun MediaDetailScreen(
                                 isTv -> "Guarda S$selectedSeason · E$selectedEpisode"
                                 else -> "Guarda ora"
                             },
-                            modifier = Modifier.focusRequester(focus),
+                            modifier = Modifier,
                             loading = resolving,
                         ) {
                             if (!resolving) onPlay(selectedSeason, selectedEpisode)
@@ -2027,6 +2020,7 @@ private fun VodPlayerScreen(
             userAgent = USER_AGENT,
             referrer = playback.stream.referrer,
             forceHls = true,
+            cookie = playback.stream.cookie,
         )
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {

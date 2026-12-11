@@ -12,4 +12,5 @@ data class Channel(
     val licenseType: String? = null,
     val licenseKey: String? = null,
     val forceHls: Boolean = false,
+    val cookie: String? = null,
 )

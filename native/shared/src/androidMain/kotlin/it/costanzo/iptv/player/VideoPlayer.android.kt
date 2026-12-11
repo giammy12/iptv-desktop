@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,8 +69,17 @@ actual fun NativeVideoPlayer(
 
     val player = remember(channel.url, startPositionMs) {
         Log.d("CostanzoPlayer", "Avvio ${channel.name} ua=${channel.userAgent} drm=${channel.licenseType} start=$startPositionMs url=${channel.url.take(120)}")
+        val cookieJar = object : okhttp3.CookieJar {
+            private val store = mutableMapOf<String, List<okhttp3.Cookie>>()
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+                if (cookies.isNotEmpty()) store[url.host] = cookies
+            }
+
+            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> = store[url.host].orEmpty()
+        }
         val http = OkHttpDataSource.Factory(
             okhttp3.OkHttpClient.Builder()
+                .cookieJar(cookieJar)
                 .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
@@ -104,10 +114,6 @@ actual fun NativeVideoPlayer(
                 }.build()
                 setMediaItem(item)
                 if (startPositionMs > 0) seekTo(startPositionMs)
-                trackSelectionParameters = trackSelectionParameters.buildUpon()
-                    .setPreferredTextLanguage("it")
-                    .setSelectUndeterminedTextLanguage(true)
-                    .build()
                 prepare()
                 playWhenReady = true
             }
@@ -118,6 +124,15 @@ actual fun NativeVideoPlayer(
             delay(5_000)
             val duration = player.duration
             if (duration > 0) onProgress(player.currentPosition.coerceAtLeast(0), duration)
+        }
+    }
+
+    LaunchedEffect(ready, error) {
+        if (channel.forceHls && !ready && error == null) {
+            delay(25_000)
+            if (!ready && error == null) {
+                error = "Il contenuto non si carica: sorgente lenta o non disponibile. Riprova tra poco."
+            }
         }
     }
 
@@ -155,7 +170,7 @@ actual fun NativeVideoPlayer(
     Box(modifier.background(Color.Black)) {
         if (error == null) {
             AndroidView(
-                factory = { PlayerView(it).apply { this.player = player; useController = true; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT } },
+                factory = { PlayerView(it).apply { this.player = player; useController = true; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; keepScreenOn = true } },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -188,6 +203,11 @@ actual fun NativeVideoPlayer(
                         color = Color(0xFF8494B3),
                         fontSize = 12.sp,
                     )
+                    TextButton(onClick = {
+                        error = null
+                        ready = false
+                        player.prepare()
+                    }) { Text("Riprova", color = Color(0xFFFF4D57)) }
                 }
             }
         }
@@ -196,6 +216,9 @@ actual fun NativeVideoPlayer(
 
 private fun headersOrEmpty(channel: Channel): Map<String, String> = buildMap {
     channel.referrer?.let { put("Referer", it) }
+    channel.cookie?.let { put("Cookie", it) }
+    if (channel.referrer != null) put("Origin", channel.referrer.trimEnd('/'))
+    put("Accept", "*/*")
 }
 
 @UnstableApi

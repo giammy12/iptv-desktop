@@ -182,15 +182,18 @@ private fun parseMasterPlaylist(html: String): VodStream? {
     if (playlist.isNullOrBlank()) return null
 
     val absolute = if (playlist.startsWith("http")) playlist else "$VIXSRC/${playlist.removePrefix("/")}"
+    val cookie = runCatching {
+        android.webkit.CookieManager.getInstance().getCookie(VIXSRC)
+    }.getOrNull()
     val extra = buildList {
         token?.takeIf { it.isNotBlank() }?.let { add("token=$it") }
         expires?.takeIf { it.isNotBlank() }?.let { add("expires=$it") }
         asn?.takeIf { it.isNotBlank() }?.let { add("asn=$it") }
         if (!absolute.contains("cf=")) add("cf=1")
     }
-    if (extra.isEmpty()) return VodStream(absolute, "$VIXSRC/")
+    if (extra.isEmpty()) return VodStream(absolute, "$VIXSRC/", cookie)
     val separator = if ('?' in absolute) '&' else '?'
-    return VodStream(absolute + separator + extra.joinToString("&"), "$VIXSRC/")
+    return VodStream(absolute + separator + extra.joinToString("&"), "$VIXSRC/", cookie)
 }
 
 private fun pick(block: String, name: String): String? =

@@ -5,6 +5,7 @@ import it.costanzo.iptv.model.MediaType
 data class VodStream(
     val url: String,
     val referrer: String? = null,
+    val cookie: String? = null,
 )
 
 /**
