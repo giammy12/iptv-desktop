@@ -28,6 +28,7 @@ import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.Foundation.NSURL
 import platform.UIKit.UIColor
+import platform.UIKit.UIApplication
 
 private class IosVideoPlayer(
     channel: Channel,
@@ -56,6 +57,7 @@ private class IosVideoPlayer(
         controller.player = player
         controller.showsPlaybackControls = true
         controller.view.backgroundColor = UIColor.blackColor
+        UIApplication.sharedApplication.idleTimerDisabled = true
 
         if (startPositionMs > 0) {
             player.seekToTime(CMTimeMakeWithSeconds(startPositionMs / 1000.0, 1))
@@ -83,6 +85,7 @@ private class IosVideoPlayer(
         player.pause()
         controller.player = null
         controller.view.removeFromSuperview()
+        UIApplication.sharedApplication.idleTimerDisabled = false
     }
 }
 
