@@ -2,6 +2,7 @@ package it.costanzo.iptv.epg
 
 import it.costanzo.iptv.model.Channel
 import it.costanzo.iptv.model.Programme
+import it.costanzo.iptv.util.nowMillis
 
 private val ATTRIBUTE = Regex("""([\w:-]+)\s*=\s*"([^"]*)"""")
 private val TITLE = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -38,6 +39,9 @@ fun parseXmltvTime(value: String): Long? {
 
 fun parseXmltv(content: String): Map<String, List<Programme>> {
     val result = mutableMapOf<String, MutableList<Programme>>()
+    val now = nowMillis()
+    val windowStart = now - 6L * 60L * 60L * 1000L
+    val windowEnd = now + 24L * 60L * 60L * 1000L
     var index = 0
     var count = 0
     while (count < 400_000) {
@@ -56,6 +60,7 @@ fun parseXmltv(content: String): Map<String, List<Programme>> {
         val channel = attributes["channel"] ?: continue
         val start = attributes["start"]?.let(::parseXmltvTime) ?: continue
         val stop = attributes["stop"]?.let(::parseXmltvTime) ?: (start + 3_600_000L)
+        if (stop < windowStart || start > windowEnd) continue
         val body = content.substring(tagEnd + 1, close)
         val title = TITLE.find(body)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotBlank() } ?: continue
         val description = DESC.find(body)?.groupValues?.get(1)?.let(::clean)?.takeIf { it.isNotBlank() }

@@ -115,6 +115,7 @@ import it.costanzo.iptv.epg.gunzipIfNeeded
 import it.costanzo.iptv.epg.parseXmltv
 import it.costanzo.iptv.epg.programmesFor
 import it.costanzo.iptv.epg.readEpgCache
+import it.costanzo.iptv.epg.supportsEpg
 import it.costanzo.iptv.epg.writeEpgCache
 import it.costanzo.iptv.m3u.parseM3u
 import it.costanzo.iptv.m3u.parseM3uEpgUrls
@@ -419,7 +420,7 @@ fun App(
                         accountMessage = "Lista aggiornata: ${channels.size} canali."
 
                         val epgUrls = parseM3uEpgUrls(text)
-                        if (epgUrls.isNotEmpty()) {
+                        if (supportsEpg() && epgUrls.isNotEmpty()) {
                             scope.launch {
                                 val cached = runCatching { readEpgCache() }.getOrNull()
                                 if (cached != null) {
