@@ -101,8 +101,8 @@ final class VlcPlayerViewController: UIViewController {
         }
         playButton.setTitle("❚❚", for: .normal)
         slider.value = player.position
-        let current = Int((player.time?.intValue ?? 0) / 1000)
-        let total = Int((player.length?.intValue ?? 0) / 1000)
+        let current = Int(player.time.intValue / 1000)
+        let total = Int(player.media.length.intValue / 1000)
         timeLabel.text = "\(format(current)) / \(format(total))"
     }
 
