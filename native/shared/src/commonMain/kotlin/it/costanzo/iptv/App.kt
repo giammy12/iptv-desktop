@@ -98,7 +98,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
-import coil3.compose.AsyncImage
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
@@ -136,7 +135,7 @@ import it.costanzo.iptv.tmdb.TmdbClient
 import it.costanzo.iptv.tmdb.TmdbDetail
 import it.costanzo.iptv.tmdb.TmdbEpisode
 import it.costanzo.iptv.tmdb.TmdbSeason
-import it.costanzo.iptv.ui.allowRemoteImage
+import it.costanzo.iptv.ui.PlatformImage
 import it.costanzo.iptv.ui.QrCode
 import it.costanzo.iptv.util.PlatformBackHandler
 import it.costanzo.iptv.util.nowMillis
@@ -2918,8 +2917,8 @@ private fun NetImage(
     contentScale: ContentScale = ContentScale.Fit,
     alpha: Float = 1f,
 ) {
-    if (!model.isNullOrBlank() && allowRemoteImage(model)) {
-        AsyncImage(
+    if (!model.isNullOrBlank()) {
+        PlatformImage(
             model = model,
             contentDescription = contentDescription,
             modifier = modifier,

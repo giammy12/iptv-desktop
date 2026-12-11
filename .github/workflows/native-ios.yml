@@ -20,19 +20,6 @@ jobs:
         working-directory: native/iosApp
         run: pod install
 
-      - name: Isolate VLCKit image codec symbols
-        working-directory: native/iosApp
-        run: |
-          VLC_BIN=$(find Pods -type f -name MobileVLCKit | head -1)
-          echo "VLC binary: $VLC_BIN"
-          if [ -n "$VLC_BIN" ]; then
-            nm -gU "$VLC_BIN" | awk '{print $NF}' | grep -E '^_(png|jpeg|webp|deflate|inflate|zlib)' | sort -u > /tmp/vlc_hide.txt || true
-            echo "Simboli da localizzare: $(wc -l < /tmp/vlc_hide.txt)"
-            if [ -s /tmp/vlc_hide.txt ]; then
-              nmedit -s /tmp/vlc_hide.txt "$VLC_BIN" || true
-            fi
-          fi
-
       - name: Build unsigned app
         working-directory: native/iosApp
         run: |
