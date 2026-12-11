@@ -5,15 +5,15 @@ package it.costanzo.iptv.player
 import it.costanzo.iptv.model.MediaType
 import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.CoreGraphics.CGRectMake
-import platform.Foundation.NSObject
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
+import platform.WebKit.WKNavigation
+import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebsiteDataStore
-import platform.WebKit.WKNavigation
-import platform.WebKit.WKNavigationDelegateProtocol
 import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSObject
 import platform.darwin.dispatch_after
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -32,101 +32,110 @@ actual suspend fun resolveVodStream(
 ): VodStream? = suspendCancellableCoroutine { continuation ->
     val pagePath = if (type == MediaType.TV) "/tv/$tmdbId/$season/$episode" else "/movie/$tmdbId"
     val apiPath = if (type == MediaType.TV) "/api/tv/$tmdbId/$season/$episode" else "/api/movie/$tmdbId"
-    val pageUrl = "$VIXSRC_IOS$pagePath?lang=it"
-    val apiUrl = "$VIXSRC_IOS$apiPath?lang=it"
+    val extraction = IosVodExtraction(
+        pageUrl = "$VIXSRC_IOS$pagePath?lang=it",
+        apiUrl = "$VIXSRC_IOS$apiPath?lang=it",
+    ) { stream ->
+        if (continuation.isActive) continuation.resume(stream)
+    }
+    dispatch_async(dispatch_get_main_queue()) { extraction.start() }
+}
 
-    dispatch_async(dispatch_get_main_queue()) {
+private class IosVodExtraction(
+    private val pageUrl: String,
+    private val apiUrl: String,
+    private val onDone: (VodStream?) -> Unit,
+) {
+    private var web: WKWebView? = null
+    private var delegate: NSObject? = null
+    private var finished = false
+    private var injected = false
+    private var attempts = 0
+
+    fun start() {
         val configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore.defaultDataStore()
-        val web = WKWebView(frame = CGRectMake(0.0, 0.0, 1.0, 1.0), configuration = configuration)
-        web.customUserAgent = DESKTOP_UA_IOS
+        val view = WKWebView(frame = CGRectMake(0.0, 0.0, 1.0, 1.0), configuration = configuration)
+        view.customUserAgent = DESKTOP_UA_IOS
+        web = view
 
-        var finished = false
-        var injected = false
-        var attempts = 0
-
-        fun finish(stream: VodStream?) {
-            if (finished) return
-            finished = true
-            runCatching {
-                web.stopLoading()
-                web.loadHTMLString("", null)
-            }
-            if (continuation.isActive) continuation.resume(stream)
-        }
-
-        fun schedulePoll() {
-            dispatch_after(
-                dispatch_time(DISPATCH_TIME_NOW, 450_000_000L),
-                dispatch_get_main_queue(),
-            ) { poll() }
-        }
-
-        fun inject() {
-            if (finished) return
-            val script = """
-                window.__vod='';(async function(){try{
-                var a=await fetch('$apiUrl',{headers:{'Accept':'application/json, text/plain, */*'},credentials:'include'});
-                if(!a.ok){window.__vod='ERR:api '+a.status;return;}
-                var j=await a.json();
-                if(!j||!j.src){window.__vod='ERR:nosrc';return;}
-                var eu=new URL(j.src,location.origin).href;
-                var e=await fetch(eu,{headers:{'Accept':'text/html,application/xhtml+xml'},credentials:'include'});
-                if(!e.ok){window.__vod='ERR:embed '+e.status;return;}
-                var h=await e.text();window.__vod='OK:'+h;
-                }catch(x){window.__vod='ERR:'+(x&&x.message?x.message:x);}})();
-            """.trimIndent()
-            web.evaluateJavaScript(script, null)
-            schedulePoll()
-        }
-
-        fun poll() {
-            if (finished) return
-            web.evaluateJavaScript("(window.__vod||'')") { result, _ ->
-                val value = (result as? String).orEmpty()
-                when {
-                    value.startsWith("OK:") -> finish(parseIosMasterPlaylist(value.substring(3)))
-                    value.startsWith("ERR:") -> {
-                        if (value.contains("403") && attempts < 3) {
-                            attempts += 1
-                            web.evaluateJavaScript("window.__vod=''", null)
-                            dispatch_after(
-                                dispatch_time(DISPATCH_TIME_NOW, 1_500_000_000L),
-                                dispatch_get_main_queue(),
-                            ) { inject() }
-                        } else {
-                            finish(null)
-                        }
-                    }
-                    else -> schedulePoll()
-                }
-            }
-        }
-
-        val delegate = object : NSObject(), WKNavigationDelegateProtocol {
+        val navigationDelegate = object : NSObject(), WKNavigationDelegateProtocol {
             override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
                 if (injected || finished) return
                 injected = true
-                dispatch_after(
-                    dispatch_time(DISPATCH_TIME_NOW, 1_200_000_000L),
-                    dispatch_get_main_queue(),
-                ) { inject() }
+                schedule(1_200L) { inject() }
             }
         }
-        web.navigationDelegate = delegate
-
-        // Mantiene vivi webview e delegate fino alla fine.
-        val keepAlive = listOf(web, delegate)
-        dispatch_after(
-            dispatch_time(DISPATCH_TIME_NOW, 30_000_000_000L),
-            dispatch_get_main_queue(),
-        ) {
-            if (!finished) finish(null)
-            keepAlive.size
-        }
+        delegate = navigationDelegate
+        view.navigationDelegate = navigationDelegate
 
         val request = NSURL.URLWithString(pageUrl)?.let { NSURLRequest.requestWithURL(it) }
-        if (request != null) web.loadRequest(request) else finish(null)
+        if (request != null) {
+            view.loadRequest(request)
+        } else {
+            finish(null)
+            return
+        }
+        schedule(30_000L) { finish(null) }
+    }
+
+    private fun schedule(delayMs: Long, block: () -> Unit) {
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, delayMs * 1_000_000L),
+            dispatch_get_main_queue(),
+            block,
+        )
+    }
+
+    private fun inject() {
+        if (finished) return
+        val view = web ?: return
+        val script = """
+            window.__vod='';(async function(){try{
+            var a=await fetch('$apiUrl',{headers:{'Accept':'application/json, text/plain, */*'},credentials:'include'});
+            if(!a.ok){window.__vod='ERR:api '+a.status;return;}
+            var j=await a.json();
+            if(!j||!j.src){window.__vod='ERR:nosrc';return;}
+            var eu=new URL(j.src,location.origin).href;
+            var e=await fetch(eu,{headers:{'Accept':'text/html,application/xhtml+xml'},credentials:'include'});
+            if(!e.ok){window.__vod='ERR:embed '+e.status;return;}
+            var h=await e.text();window.__vod='OK:'+h;
+            }catch(x){window.__vod='ERR:'+(x&&x.message?x.message:x);}})();
+        """.trimIndent()
+        view.evaluateJavaScript(script, null)
+        schedule(450L) { poll() }
+    }
+
+    private fun poll() {
+        if (finished) return
+        val view = web ?: return
+        view.evaluateJavaScript("(window.__vod||'')") { result, _ ->
+            if (finished) return@evaluateJavaScript
+            val value = (result as? String).orEmpty()
+            when {
+                value.startsWith("OK:") -> finish(parseIosMasterPlaylist(value.substring(3)))
+                value.startsWith("ERR:") -> {
+                    if (value.contains("403") && attempts < 3) {
+                        attempts += 1
+                        view.evaluateJavaScript("window.__vod=''", null)
+                        schedule(1_500L) { inject() }
+                    } else {
+                        finish(null)
+                    }
+                }
+                else -> schedule(450L) { poll() }
+            }
+        }
+    }
+
+    private fun finish(stream: VodStream?) {
+        if (finished) return
+        finished = true
+        runCatching {
+            web?.stopLoading()
+            web?.loadHTMLString("", null)
+        }
+        onDone(stream)
     }
 }
 
