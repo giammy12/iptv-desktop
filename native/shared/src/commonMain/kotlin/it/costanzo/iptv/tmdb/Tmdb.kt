@@ -68,6 +68,31 @@ data class TmdbEpisode(
 @Serializable
 data class TmdbSeasonDetail(val episodes: List<TmdbEpisode> = emptyList())
 
+@Serializable
+data class TmdbDetail(
+    val id: Int = 0,
+    val overview: String? = null,
+    val tagline: String? = null,
+    val runtime: Int? = null,
+    val status: String? = null,
+    @SerialName("release_date") val releaseDate: String? = null,
+    @SerialName("first_air_date") val firstAirDate: String? = null,
+    @SerialName("vote_count") val voteCount: Int = 0,
+    val genres: List<TmdbGenre> = emptyList(),
+    @SerialName("number_of_seasons") val numberOfSeasons: Int = 0,
+    @SerialName("number_of_episodes") val numberOfEpisodes: Int = 0,
+)
+
+@Serializable
+data class TmdbCast(
+    val name: String = "",
+    val character: String? = null,
+    @SerialName("profile_path") val profilePath: String? = null,
+)
+
+@Serializable
+data class TmdbCredits(val cast: List<TmdbCast> = emptyList())
+
 data class Genre(val id: Int, val name: String)
 
 private fun TmdbItem.toCard(type: MediaType): MediaCard? {
@@ -110,13 +135,14 @@ class TmdbClient(private val client: HttpClient) {
     suspend fun trending(type: MediaType): List<MediaCard> =
         list("/trending/${typePath(type)}/week").results.mapNotNull { it.toCard(type) }
 
-    suspend fun popular(type: MediaType): List<MediaCard> =
-        list("/discover/${typePath(type)}", releasedParams(type)).results.mapNotNull { it.toCard(type) }
+    suspend fun popular(type: MediaType, page: Int = 1): List<MediaCard> =
+        list("/discover/${typePath(type)}", releasedParams(type) + mapOf("page" to page.toString()))
+            .results.mapNotNull { it.toCard(type) }
 
-    suspend fun discover(type: MediaType, genre: Int): List<MediaCard> =
+    suspend fun discover(type: MediaType, genre: Int, page: Int = 1): List<MediaCard> =
         list(
             "/discover/${typePath(type)}",
-            releasedParams(type) + mapOf("with_genres" to genre.toString()),
+            releasedParams(type) + mapOf("with_genres" to genre.toString(), "page" to page.toString()),
         ).results.mapNotNull { it.toCard(type) }
 
     suspend fun genres(type: MediaType): List<Genre> =
@@ -136,6 +162,26 @@ class TmdbClient(private val client: HttpClient) {
             parameter("api_key", TMDB_KEY)
             parameter("language", "it-IT")
         }.body<TmdbSeasonDetail>().episodes.filter { it.episodeNumber > 0 }
+
+    suspend fun recommendations(type: MediaType, tmdbId: Int): List<MediaCard> =
+        list("/${typePath(type)}/$tmdbId/recommendations", mapOf("page" to "1"))
+            .results.mapNotNull { it.toCard(type) }
+
+    suspend fun detail(type: MediaType, tmdbId: Int): TmdbDetail? =
+        runCatching {
+            client.get("$TMDB_BASE/${typePath(type)}/$tmdbId") {
+                parameter("api_key", TMDB_KEY)
+                parameter("language", "it-IT")
+            }.body<TmdbDetail>()
+        }.getOrNull()
+
+    suspend fun credits(type: MediaType, tmdbId: Int): List<TmdbCast> =
+        runCatching {
+            client.get("$TMDB_BASE/${typePath(type)}/$tmdbId/credits") {
+                parameter("api_key", TMDB_KEY)
+                parameter("language", "it-IT")
+            }.body<TmdbCredits>().cast.take(8)
+        }.getOrDefault(emptyList())
 
     suspend fun search(query: String): List<MediaCard> {
         if (query.isBlank()) return emptyList()

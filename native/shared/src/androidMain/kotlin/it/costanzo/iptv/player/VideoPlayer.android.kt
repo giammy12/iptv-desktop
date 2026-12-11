@@ -3,15 +3,20 @@ package it.costanzo.iptv.player
 import android.util.Base64
 import android.util.Log
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -22,8 +27,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,11 +43,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import it.costanzo.iptv.model.Channel
 
@@ -58,15 +68,15 @@ actual fun NativeVideoPlayer(
 
     val player = remember(channel.url, startPositionMs) {
         Log.d("CostanzoPlayer", "Avvio ${channel.name} ua=${channel.userAgent} drm=${channel.licenseType} start=$startPositionMs url=${channel.url.take(120)}")
-        val http = DefaultHttpDataSource.Factory()
+        val http = OkHttpDataSource.Factory(
+            okhttp3.OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build(),
+        )
             .setUserAgent(channel.userAgent ?: "Mozilla/5.0 (Linux; Android 14; Android TV) CostanzoIPTV/1.0")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(20_000)
-        val headers = buildMap {
-            channel.referrer?.let { put("Referer", it) }
-        }
-        if (headers.isNotEmpty()) http.setDefaultRequestProperties(headers)
+            .setDefaultRequestProperties(headersOrEmpty(channel))
         val mediaFactory = DefaultMediaSourceFactory(http)
         if (channel.licenseType?.contains("clearkey", ignoreCase = true) == true) {
             channel.licenseKey?.let { spec ->
@@ -75,6 +85,11 @@ actual fun NativeVideoPlayer(
         }
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaFactory)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 60_000, 1_000, 2_000)
+                    .build(),
+            )
             .build()
             .apply {
                 val mimeType = when {
@@ -89,6 +104,10 @@ actual fun NativeVideoPlayer(
                 }.build()
                 setMediaItem(item)
                 if (startPositionMs > 0) seekTo(startPositionMs)
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setPreferredTextLanguage("it")
+                    .setSelectUndeterminedTextLanguage(true)
+                    .build()
                 prepare()
                 playWhenReady = true
             }
@@ -136,7 +155,7 @@ actual fun NativeVideoPlayer(
     Box(modifier.background(Color.Black)) {
         if (error == null) {
             AndroidView(
-                factory = { PlayerView(it).apply { this.player = player; useController = true } },
+                factory = { PlayerView(it).apply { this.player = player; useController = true; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT } },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -175,6 +194,10 @@ actual fun NativeVideoPlayer(
     }
 }
 
+private fun headersOrEmpty(channel: Channel): Map<String, String> = buildMap {
+    channel.referrer?.let { put("Referer", it) }
+}
+
 @UnstableApi
 private fun clearKeyManager(spec: String): DefaultDrmSessionManager? {
     val tokens = Regex("""["']?([0-9a-fA-F]{32})["']?""").findAll(spec)
@@ -205,3 +228,23 @@ private fun String.hexToBytes(): ByteArray {
 
 private fun ByteArray.base64Url(): String =
     Base64.encodeToString(this, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+@Composable
+private fun SkipButton(label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp))
+            .background(if (focused) Color.White else Color(0xCC050507))
+            .border(1.dp, if (focused) Color.White else Color(0x66FFFFFF), RoundedCornerShape(999.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            color = if (focused) Color(0xFF050507) else Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
